@@ -165,6 +165,7 @@ const ACTION_TEXT = { none: "Nothing (just the message)", quick_post: "Make a qu
   challenges: "Challenges (app 2.3.60+)", challenge: "One challenge (app 2.3.60+)" };
 const FEATURES = {
   music_import: ["Music imports", "Admins can add M4A music and matching WebP covers. Existing tracks are never replaced."],
+  device_sessions: ["Signed-in devices", "Every sign-in becomes a device people can see and sign out, with a push when a new phone signs in. Checks each request against the database, so watch server load. Leave OFF until the app with Signed-in devices is out."],
   points: ["Wano points", "Creators earn points for real views on their posts."],
   boost: ["Boost", "Creators spend points to show a post to more people. Needs Wano points."],
   earnings: ["Cash earnings", "The monthly cash pool, the creator checklist and payouts. Needs Wano points."],

@@ -89,6 +89,11 @@ def _forget_cached():
         recombee_service.forget()
     except Exception:
         pass
+    try:
+        from app.services import device_sessions
+        device_sessions.forget()
+    except Exception:
+        pass
 
 
 async def all_off(db) -> Dict[str, bool]:

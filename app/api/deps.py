@@ -97,6 +97,10 @@ async def get_current_active_user(
         )
 
     _ensure_token_not_revoked(user, token)
+    from app.services.device_sessions import generation_ok
+    if not generation_ok(user, token):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail="Could not validate credentials", headers={"WWW-Authenticate": "Bearer"})
 
     return current_user
 

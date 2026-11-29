@@ -15,6 +15,15 @@ PROFILE = "/api/v1/users/me/profile"
 
 
 @pytest.fixture(autouse=True)
+def device_sessions_on(monkeypatch):
+    # These tests describe the switched-on behaviour; switched-off is in test_device_sessions_switch.py.
+    from app.services import device_sessions
+    async def on():
+        return True
+    monkeypatch.setattr(device_sessions, "enabled", on)
+
+
+@pytest.fixture(autouse=True)
 def isolated_signin(monkeypatch):
     from app.api.v1 import auth
     async def noop(*args, **kwargs):
@@ -246,6 +255,7 @@ async def test_open_graphql_subscription_rechecks_revocation(client, db):
     info = SimpleNamespace(context={"user_id": uid, "request": request})
     await _check_live_session(info)
     await client.delete(ROOT + "/current", headers=a)
+    info.context.pop("_session_checked_at")   # re-checked at most once a minute: a minute has passed
     with pytest.raises(Exception, match="Authentication required"):
         await _check_live_session(info)
 

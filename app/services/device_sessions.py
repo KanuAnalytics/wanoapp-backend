@@ -41,11 +41,59 @@ def metadata(request):
             "device_name": label or "Wano app or browser"}
 
 
+# Switch "device_sessions" (off by default). While off, sign-ins work exactly as
+# before: plain tokens, no per-request session lookups, no new-device alerts.
+# Read from the database at most every 30 s (and at once when an admin flips it);
+# if that read fails, the last known value stays.
+_switch = {"on": False, "at": -1e9}
+
+
+def forget():
+    _switch["at"] = -1e9
+
+
+async def enabled() -> bool:
+    import time
+    if time.monotonic() - _switch["at"] < 30:
+        return _switch["on"]
+    try:
+        from app.services import features
+        _switch["on"] = (await features.current(get_database())).get("device_sessions") is True
+    except Exception:
+        logger.warning("Could not read the device_sessions switch; keeping %s", _switch["on"])
+    _switch["at"] = time.monotonic()
+    return _switch["on"]
+
+
 def denied():
     return HTTPException(401, "Could not validate credentials", headers={"WWW-Authenticate": "Bearer"})
 
 
+def generation_ok(user, token, payload=None) -> bool:
+    """'Sign out other devices' must keep working even if the switch is later
+    turned off. Uses the user document callers already loaded: no extra read."""
+    gen = (user or {}).get("sessions_generation", 0)
+    if not gen:
+        return True
+    if payload is None:
+        payload = decode_access_token(token) or {}
+    if payload.get("scope"):
+        return True   # Admin web logins expire on their own; not device sign-ins.
+    sg = payload.get("sg", 0)
+    return (isinstance(sg, int) and sg == gen) or fingerprint(token) == user.get("sessions_preserved")
+
+
 async def validate(token, payload, request=None):
+    if payload.get("scope"):
+        return None
+    if not await enabled():
+        # A device signed out while the switch was on stays signed out after
+        # it is turned off. Only tokens minted while on carry "sid": one read.
+        if payload.get("sid"):
+            row = await get_database().device_sessions.find_one({"_id": fingerprint(token)}, {"revoked_at": 1})
+            if not row or row.get("revoked_at"):
+                raise denied()
+        return None
     db = get_database()
     uid = payload.get("sub")
     if not isinstance(uid, str) or not ObjectId.is_valid(uid):
@@ -92,6 +140,13 @@ async def validate(token, payload, request=None):
 async def mint(user, request=None, background_tasks=None):
     db = get_database()
     uid = user["_id"]
+    if not await enabled():
+        # Same token as before device controls (no session row; it migrates
+        # lazily if the switch is turned on), stamped with the current sign-out
+        # generation so a past "sign out others" can't lock this new sign-in out.
+        fresh = await db.users.find_one({"_id": uid}, {"sessions_generation": 1})
+        generation = (fresh or {}).get("sessions_generation", 0)
+        return create_access_token({"sub": str(uid), **({"sg": generation} if generation else {})})
     # Re-read the generation: the caller may have read this user before a
     # concurrent "sign out others". Validation fails closed if it races again.
     fresh = await db.users.find_one({"_id": uid}, {"sessions_generation": 1})
@@ -104,7 +159,9 @@ async def mint(user, request=None, background_tasks=None):
     row = {"_id": fingerprint(token), "id": ObjectId(), "user_id": uid, "generation": generation,
            "created_at": stamp, "last_seen_at": stamp, "legacy": False, **hints}
     await db.device_sessions.insert_one(row)
-    if previous and not known:
+    # Only a sign-in that names its device and differs from every active one is
+    # "new". The website and older apps send no device id: no alert for them.
+    if previous and hints["device_key"] and not known:
         event = {"_id": ObjectId(), "user_id": uid, "device_name": hints["device_name"], "at": stamp}
         await db.security_login_alerts.insert_one(event)
         if background_tasks is not None:
@@ -156,6 +213,8 @@ async def revoke(row):
 async def attach_push(token, push_token):
     payload = decode_access_token(token)
     row = await validate(token, payload or {})
+    if row is None:
+        return
     db = get_database()
     # Assign push ownership to the current sign-in, not merely the account.
     await db.device_sessions.update_many({"_id": {"$ne": row["_id"]}, "push_tokens": push_token},

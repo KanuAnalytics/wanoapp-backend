@@ -9,7 +9,12 @@ async def no_store(response: Response):
     response.headers["Cache-Control"] = "no-store"
 
 
-router = APIRouter(dependencies=[Depends(no_store)])
+async def switched_on():
+    if not await sessions.enabled():
+        raise HTTPException(404, "Not found")
+
+
+router = APIRouter(dependencies=[Depends(switched_on), Depends(no_store)])
 
 
 async def current(token: str = Depends(oauth2_scheme), uid: str = Depends(get_current_active_user)):

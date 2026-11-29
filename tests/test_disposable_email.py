@@ -68,7 +68,7 @@ async def test_register_rejects_disposable_email():
         localization={"country": "bw"},
     )
     with pytest.raises(HTTPException) as exc:
-        await register(req)
+        await register(req, None)
     assert exc.value.status_code == 400
     assert exc.value.detail == DISPOSABLE_EMAIL_MESSAGE
 

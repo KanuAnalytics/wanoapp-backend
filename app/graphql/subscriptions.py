@@ -21,11 +21,18 @@ from app.services import trending
 
 
 async def _check_live_session(info):
-    """A websocket may outlive sign-out; check before each subsequent batch."""
+    """A websocket may outlive sign-out; re-check it, but at most once a minute
+    per connection (the comments loop runs every 3 s) and only while the
+    device_sessions switch is on. Off: exactly as before."""
+    import time
+    from app.services.device_sessions import enabled
     conn = info.context.get("request")
-    if conn is None:
+    if conn is None or not await enabled():
         require_user_id(info)
         return
+    if time.monotonic() - info.context.get("_session_checked_at", -1e9) < 60:
+        return
+    info.context["_session_checked_at"] = time.monotonic()
     auth = conn.headers.get("Authorization", "")
     from app.graphql.schema import _authenticated_user_id
     if not auth.startswith("Bearer ") or not await _authenticated_user_id(auth[7:].strip()):
