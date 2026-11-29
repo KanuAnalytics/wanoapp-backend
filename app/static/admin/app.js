@@ -164,7 +164,7 @@ const ACTION_TEXT = { none: "Nothing (just the message)", quick_post: "Make a qu
   my_profile: "Their profile", settings: "Settings", categories: "Points categories", points: "Wano points",
   challenges: "Challenges (app 2.3.60+)", challenge: "One challenge (app 2.3.60+)" };
 const FEATURES = {
-  music_import: ["Music imports", "Admins can add M4A music and matching WebP covers. Existing tracks are never replaced."],
+  music_import: ["Music imports", "Admins can add M4A music and matching WebP covers. Existing tracks are never replaced. A post with a taken-down song is refused; a song the server can't find posts without music."],
   points: ["Wano points", "Creators earn points for real views on their posts."],
   boost: ["Boost", "Creators spend points to show a post to more people. Needs Wano points."],
   earnings: ["Cash earnings", "The monthly cash pool, the creator checklist and payouts. Needs Wano points."],

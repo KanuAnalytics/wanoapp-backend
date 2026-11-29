@@ -192,7 +192,8 @@ async def soft_delete_video(db, video: dict, *, actor_id=None, reason=None, sour
     )
     if not result.modified_count:
         return False
-    if actor_id:
+    # Creators deleting their own posts are kept on the post (deletion.*), not in the Admin log.
+    if actor_id and source != "creator":
         from app.services import admin_log
         await admin_log.record(db, str(actor_id), "phone_post_delete", {
             "post": str(video_id), "user": str(video.get("creator_id")),

@@ -316,7 +316,10 @@ async def post_video(
         # Only photo posts play a separate song; a video's song is mixed in by /stitch.
         sound = await sound_for_post(input.sound_id) if is_photo_post and input.sound_id else None
         if is_photo_post and input.sound_id and sound is None:
-            raise HTTPException(status_code=400, detail="This sound is no longer available. Choose another sound.")
+            from app.services.songs import is_retired
+            if await is_retired(input.sound_id):
+                raise HTTPException(status_code=400, detail="This sound is no longer available. Choose another sound.")
+            logger.warning("Photo post: sound %s not found; posting without a song", input.sound_id)
         scheduled_at, scheduled_timezone = normalize_schedule(
             input.scheduled_at, input.timezone, require_lead_time=False
         )
@@ -405,7 +408,10 @@ async def _stitch_video(input: VideoStitch, current_user: str):
     await post_limits.check(get_database(), current_user)
     sound = await sound_for_post(input.audio.id, input.audio.uri) if input.audio else None
     if input.audio and input.audio.id and sound is None:
-        raise HTTPException(status_code=400, detail="This sound is no longer available. Choose another sound.")
+        from app.services.songs import is_retired
+        if await is_retired(input.audio.id):
+            raise HTTPException(status_code=400, detail="This sound is no longer available. Choose another sound.")
+        logger.warning("Stitch: sound %s not found; using the audio URL if it is allowed", input.audio.id)
     scheduled_at, scheduled_timezone = normalize_schedule(
         input.scheduled_at, input.timezone, require_lead_time=False
     )

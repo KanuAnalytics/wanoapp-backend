@@ -196,6 +196,21 @@ async def find_song(song_id: Optional[str]) -> Optional[dict]:
     return next((s for s in load_json_songs() if s["id"] == song_id), None)
 
 
+async def is_retired(song_id: Optional[str]) -> bool:
+    """True only when the catalog says this song id was taken down.
+
+    Unknown ids and database hiccups are NOT retired: those posts go up without
+    a song (as before), instead of losing the creator's post.
+    """
+    if not song_id:
+        return False
+    try:
+        return bool(await get_database().songs.find_one({"id": str(song_id), "is_active": False}, {"_id": 1}))
+    except Exception:
+        logger.exception("Checking whether song %s is retired failed", song_id)
+        return False
+
+
 def post_sound(song: Optional[dict]) -> Optional[dict]:
     """
     The copy of a song saved on a post as `sound`. It is a copy so the post
