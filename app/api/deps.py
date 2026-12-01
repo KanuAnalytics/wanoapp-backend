@@ -4,7 +4,9 @@ from datetime import datetime, timezone
 from typing import Optional
 from fastapi import Depends, HTTPException, status, Query
 from fastapi.security import OAuth2PasswordBearer
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError as JWTError
+from app.core.security import JWT_LEEWAY
 from app.core.config import settings
 from app.core.database import get_database
 from bson import ObjectId
@@ -24,7 +26,7 @@ async def get_current_user(token: str = Depends(oauth2_scheme)):
     )
     
     try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM], leeway=JWT_LEEWAY)
         user_id: str = payload.get("sub")
         if user_id is None:
             raise credentials_exception
@@ -42,7 +44,7 @@ def _token_issued_at(token: Optional[str]) -> Optional[int]:
     if not token:
         return None
     try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM], leeway=JWT_LEEWAY)
     except JWTError:
         return None
     iat = payload.get("iat")

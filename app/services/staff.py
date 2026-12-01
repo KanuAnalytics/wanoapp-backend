@@ -38,7 +38,9 @@ from typing import Optional
 from bson import ObjectId
 from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError as JWTError
+from app.core.security import JWT_LEEWAY
 
 from app.core.config import settings
 
@@ -180,7 +182,7 @@ _bearer = OAuth2PasswordBearer(tokenUrl="api/v1/auth/login", auto_error=False)
 def _web_admin_token(token: Optional[str]) -> bool:
     """An Admin page sign-in (admin /login): it expires and says so."""
     try:
-        payload = jwt.decode(token or "", settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        payload = jwt.decode(token or "", settings.SECRET_KEY, algorithms=[settings.ALGORITHM], leeway=JWT_LEEWAY)
     except JWTError:
         return False
     return payload.get("scope") == "admin_web" and isinstance(payload.get("exp"), (int, float))

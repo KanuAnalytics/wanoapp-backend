@@ -19,6 +19,15 @@ os.environ.setdefault("DEBUG", "false")
 
 from datetime import datetime, timezone
 
+# pymongo 4.11+ passes sort= to bulk updates; mongomock 4.3 (the latest) doesn't
+# take it yet. Test harness only: the real server talks to MongoDB itself.
+import mongomock.collection as _mmc
+for _name in ("add_update", "add_replace"):
+    _orig = getattr(_mmc.BulkOperationBuilder, _name)
+    def _no_sort(self, *a, _orig=_orig, sort=None, **k):
+        return _orig(self, *a, **k)
+    setattr(_mmc.BulkOperationBuilder, _name, _no_sort)
+
 import httpx
 import pytest
 import pytest_asyncio

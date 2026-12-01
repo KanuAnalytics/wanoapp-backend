@@ -48,7 +48,7 @@ async def test_AD2_admin_login_only_for_admins_and_short_lived(client, db):
     assert (await client.post(f"{A}/login", json={"username": "boss", "password": "nope"})).status_code == 401
     r = await client.post(f"{A}/login", json={"username": "boss", "password": "pw-12345678"})
     assert r.status_code == 200
-    from jose import jwt
+    import jwt
     from app.core.config import settings
     claims = jwt.decode(r.json()["access_token"], settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
     assert claims["exp"] - claims["iat"] <= 12 * 3600
@@ -392,7 +392,7 @@ async def test_R9_admin_pool_preview_pays_what_distribute_pays(client, db, monke
 async def test_R10_admin_session_really_ends(client, db):
     """App logins never expire on the live code; an admin session must, even so."""
     from datetime import datetime as _dt, timedelta as _td, timezone as _tz
-    from jose import jwt
+    import jwt
     from app.core.config import settings
     await make_user(db, username="boss9", user_type="admin", password_hash=get_password_hash("pw-12345678"))
     tok = (await client.post(f"{A}/login", json={"username": "boss9", "password": "pw-12345678"})).json()["access_token"]

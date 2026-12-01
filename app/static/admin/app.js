@@ -1,5 +1,6 @@
 // Wano admin page. Everything is put on the page as text (no HTML strings),
 // and the login lives in sessionStorage, so it ends when the tab closes.
+// Server sign-in library: PyJWT (python-jose retired 1 Dec 2026).
 "use strict";
 
 const API = "/api/v1";

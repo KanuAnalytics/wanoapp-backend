@@ -12,7 +12,6 @@ from app.services import recommendations
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from fastapi.security import OAuth2PasswordRequestForm
-from jose import jwt
 from app.core.config import settings
 from app.core.disposable_email import ensure_not_disposable_email
 from app.core.database import get_database

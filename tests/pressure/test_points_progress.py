@@ -19,7 +19,9 @@ async def test_PP1_progress_explains_a_zero(client, db):
     p = (await client.get("/api/v1/points/me", headers=h)).json()["progress"]
     assert p["posts_without_category"] == 1 and p["posts_with_category"] == 1
     assert p["posted_today"] is True and p["earned_this_month"] == 0
-    assert p["unlocks_at"].startswith(datetime.utcnow().strftime("%Y-%m")[:4])
+    now = datetime.utcnow()
+    nxt = f"{now.year + 1}-01" if now.month == 12 else f"{now.year}-{now.month + 1:02d}"
+    assert p["unlocks_at"].startswith(nxt + "-01")   # the 1st of next month (Dec → Jan next year)
 
 
 async def test_PP2_earned_this_month_counts_pending_rows_only_mine(client, db):

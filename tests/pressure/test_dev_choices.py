@@ -5,7 +5,7 @@ don't expire, and replies to replies.
 """
 
 import pytest
-from jose import jwt
+import jwt
 
 from app.core.security import create_access_token
 from tests.pressure.conftest import make_user, make_video
@@ -41,7 +41,7 @@ async def test_tokens_do_not_expire_even_with_a_short_setting(monkeypatch):
     from app.core import security
 
     monkeypatch.setattr(security.settings, "ACCESS_TOKEN_EXPIRE_MINUTES", 30)
-    claims = jwt.get_unverified_claims(create_access_token({"sub": "x"}))
+    claims = jwt.decode(create_access_token({"sub": "x"}), options={"verify_signature": False})
     assert "exp" not in claims and "iat" in claims
 
 

@@ -7,7 +7,12 @@ app/core/security.py
 
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError as JWTError
+
+# Server machines' clocks can differ by a moment: a token stamped "now" on one
+# must not be refused as "from the future" on another (python-jose never checked).
+JWT_LEEWAY = 60
 from passlib.context import CryptContext
 from app.core.config import settings
 import secrets
@@ -38,7 +43,7 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
 def decode_access_token(token: str):
     """Decode JWT access token"""
     try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM], leeway=JWT_LEEWAY)
         return payload
     except JWTError:
         return None
