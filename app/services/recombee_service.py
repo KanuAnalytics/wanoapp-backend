@@ -40,7 +40,7 @@ POOL_SIZE = 32
 
 # ------------------------------------------------------------------ the switch
 
-_switch = {"on": False, "tune": False, "eu": False, "at": -1e9}
+_switch = {"on": False, "tune": False, "eu": False, "eu_only": False, "at": -1e9}
 _switch_lock = asyncio.Lock()
 
 
@@ -66,10 +66,18 @@ def eu_on() -> bool:
     return _switch["eu"] and new_client is not None
 
 
+def eu_only_on() -> bool:
+    """"recombee_eu_only" (with recombee_eu): the EU database is the only one.
+    Nothing is copied to the US database or asked of it any more, so it can be
+    deleted. Turning it off copies again from then on (what happened while it
+    was on is only in the EU database)."""
+    return eu_on() and _switch["eu_only"]
+
+
 def _clients():
     """(the database that answers, the one writes are copied to or None)."""
     if eu_on():
-        return new_client, recombee_client
+        return new_client, (None if _switch["eu_only"] else recombee_client)
     return recombee_client, new_client
 
 
@@ -86,6 +94,7 @@ async def refresh_switch() -> bool:
             _switch["on"] = now.get("recombee_fast") is True
             _switch["tune"] = now.get("recombee_tune") is True
             _switch["eu"] = now.get("recombee_eu") is True
+            _switch["eu_only"] = now.get("recombee_eu_only") is True
         except Exception:
             logger.warning("recombee_fast: couldn't read the switch, keeping %s", _switch["on"])
         _switch["at"] = time.monotonic()
@@ -193,6 +202,10 @@ def stats() -> dict:
             "moving_to": (str(getattr(settings, "RECOMBEE_NEW_REGION", "")) if new_client is not None else None),
             "answering": (str(getattr(settings, "RECOMBEE_NEW_REGION", "")) if eu_on()
                           else str(getattr(settings, "RECOMBEE_REGION", "us-west"))),
+            "copying_to": (None if _clients()[1] is None else
+                           str(getattr(settings, "RECOMBEE_REGION", "us-west")) if eu_on()
+                           else str(getattr(settings, "RECOMBEE_NEW_REGION", ""))),
+            "eu_only": eu_only_on(),
             "calls": kinds, "last_errors": list(_errors)[::-1]}
 
 
@@ -225,8 +238,13 @@ async def recombee_send(request):
         if _is_write(request) and getattr(e, "status_code", None) == 409:
             _count(_kind(request) + ":already", True, (time.perf_counter() - t) * 1000)
             return None
+        # A logged-out device that never watched anything has no Recombee user,
+        # so there's nothing to merge into the account: not a failure.
+        if _kind(request) == "MergeUsers" and getattr(e, "status_code", None) == 404:
+            _count("MergeUsers:nothing_to_merge", True, (time.perf_counter() - t) * 1000)
+            return None
         _count(_kind(request), False, (time.perf_counter() - t) * 1000, e)
-        if main is recombee_client or _is_write(request):
+        if main is recombee_client or _is_write(request) or eu_only_on():
             raise
         # recombee_eu: a read the new database couldn't answer is asked of the old one.
         t = time.perf_counter()

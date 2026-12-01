@@ -40,7 +40,8 @@ def staff_filter() -> dict:
 
 def _databases():
     from app.services import recombee_service as rs
-    out = [("us", rs.recombee_client)]
+    # recombee_eu_only: the US database is no longer used (and may be deleted).
+    out = [] if rs.eu_only_on() else [("us", rs.recombee_client)]
     if rs.new_client is not None:
         out.append(("eu", rs.new_client))
     return out
