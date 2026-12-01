@@ -197,7 +197,8 @@ async def _notify_creator(video: dict, now: datetime) -> None:
     db = get_database()
     try:
         creator = await db.users.find_one({"_id": video["creator_id"]}, {"expo_push_tokens": 1})
-        tokens = (creator or {}).get("expo_push_tokens") or []
+        # A post paid_spread held back: no "now live" push each time (2 a day would be noise).
+        tokens = [] if video.get("spread") else (creator or {}).get("expo_push_tokens") or []
         thumbnail = (video.get("urls") or {}).get("thumbnail")
         for token in tokens:
             # send_push_message is a blocking HTTP call.

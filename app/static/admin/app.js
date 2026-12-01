@@ -132,7 +132,7 @@ $("logout").addEventListener("click", () => logout());
 // ------------------------------------------------------------ navigation
 
 const PAGES = [
-  ["overview", "Overview"], ["payouts", "Payouts"], ["pool", "Cash pool"], ["creators", "Creators"],
+  ["overview", "Overview"], ["payouts", "Payouts"], ["pool", "Cash pool"], ["creators", "Creators"], ["paidcreators", "Paid creators"],
   ["kampala", "Kampala growth"], ["whatsapp", "WhatsApp"], ["moderation", "Reported posts"], ["messagereports", "Reported messages"], ["quickreports", "Reported quick posts"], ["commentreports", "Reported comments"], ["safety", "Safety record"], ["mod", "Moderation"], ["staff", "Staff"], ["team", "Wano Team"], ["whatsnew", "What's new"], ["challenges", "Challenges"], ["picks", "Wano Picks"], ["studio", "Studio"], ["music", "Music library"], ["cities", "Cities"], ["categories", "Categories"], ["films", "Film submissions"], ["tvtitles", "Wano TV titles"], ["tvnumbers", "Wano TV numbers"], ["tvstrip", "Wano TV strip"], ["siteenq", "Website enquiries"], ["sitemail", "Mailing list"], ["sitedel", "Account deletion"], ["flyers", "Local flyers"], ["places", "Places"], ["failedups", "Failed uploads"], ["switches", "Feature switches"], ["updates", "Force update"], ["speed", "Speed"], ["storage", "Video storage"], ["log", "Activity log"],
 ];
 let current = "overview";
@@ -197,6 +197,8 @@ const FEATURES = {
   dark_nav: ["Dark bottom bar on videos", "On Home and Wano TV the bottom bar is Wano's dark charcoal instead of a white card over the video; Wano green stays the active colour. Other screens keep the white bar. Needs app 2.3.39."],
   photo_full: ["Full-screen photos", "Photo posts use the whole screen like videos (dark header and caption over the picture) instead of a white header and white panel around a smaller photo. Needs app 2.3.40."],
   photo_zoom: ["Pinch to zoom photos (Android)", "Two fingers zoom into a photo post on Android, letting go springs back. iPhone already zooms. Needs app 2.3.39."],
+  paid_spread: ["Spread out paid creators' posts", "For creators on the Paid creators page only: when they post more than their daily limit (2) in a day, the extra posts aren't published at once. They're saved as scheduled posts and go out 2 a day (10:00 and 19:00 their time) on the following days, and count on the day they go out. The creator gets one message that day saying so; the posts are under Scheduled posts, where they can still edit or cancel them. Replies, private and unlisted posts and posts they scheduled themselves are never moved. Ordinary users are never affected. Server only."],
+  paid_creators: ["Paid creator reminders", "Creators on the Paid creators page get a push when they reach 5, 10 and 15 videos, when they hit their target, applause each time they go past it, a heads-up when they post more in a day than counts, and a nudge after 3 days without a post (one message a day at most, never at night). Admins get a Monday-morning summary. The Paid creators page works with this off; only the messages wait for it. Server only: works on every app version."],
   upload_retry: ["Keep trying broken uploads", "When a video upload breaks (weak signal, app closed), the app starts it again on the same Cloudflare upload, which carries on from what already arrived, up to 6 tries within 22 hours, instead of the post silently failing. About 1 upload in 7 broke this way in November 2026. The file stays on the phone until it's done. Needs app 2.3.42."],
   places: ["Places and areas", "People search a big list of towns and neighbourhoods (Ntinda, Kololo, Yaba...) and pick their area; flyers can then aim at a circle round a place (0.5, 1, 3 or 10 km). The old Home Ground city list and battles don't change. An area is picked by the person, never read from the phone's location. Tidy the list on the Places page first. Needs a new app version for people to pick an area."],
   flyers: ["Local flyers", "Businesses' flyers in the Wano TV ticket's spot on shorts (Sponsored, with a WhatsApp, Call or Visit button), made on the Local flyers page. Shown only in the countries and cities picked; never to under-18s or logged-out people; drinks only to people whose birthday shows 18+. TV and flyers share the same limits: never in the first 5 posts, 8 posts apart, 2 a session. Needs app 2.3.37."],
@@ -564,6 +566,92 @@ const RENDER = {
       el("h3", { text: `Why posts were refused (${num(a.refusals)})` }),
       a.refusal_reasons.length ? el("table", {}, el("tbody", {}, ...a.refusal_reasons.map((x) => el("tr", {}, el("td", { text: x.reason }), el("td", { text: num(x.count) })))))
         : el("div", { class: "empty", text: "None yet." }));
+  },
+  async paidcreators(main, month) {
+    const r = await api("GET", "/admin/paid-creators" + (month ? "?month=" + encodeURIComponent(month) : ""));
+    const d = r.defaults;
+    const colour = { exceeded: "#1a7f37", done: "#1a7f37", on_track: "#1a7f37", spread: "#9a6700", behind: "#cf222e", quiet: "#cf222e", ended_short: "#cf222e" };
+    const nInput = (v, min, max) => el("input", { type: "number", min, max, value: v, style: "width: 5em;" });
+    // Month picker: this month and the 11 before it.
+    const now = new Date();
+    const pick = el("select", { onchange: () => RENDER.paidcreators(main, pick.value) },
+      ...Array.from({ length: 12 }, (_, i) => {
+        const x = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        const v = `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}`;
+        return el("option", { value: v, text: x.toLocaleString(undefined, { month: "long", year: "numeric" }), selected: v === r.month });
+      }));
+    const bar = (p) => {
+      const pct = Math.min(100, Math.round(p.counted / p.target * 100));
+      return el("div", { style: "background:#eee;border-radius:6px;height:10px;width:160px;overflow:hidden;" },
+        el("div", { style: `background:${colour[p.status] || "#888"};height:10px;width:${pct}%;` }));
+    };
+    const cal = (p) => {
+      const [y, m] = p.month.split("-").map(Number);
+      return el("div", { style: "display:flex;gap:2px;flex-wrap:wrap;max-width:330px;" },
+        ...Array.from({ length: p.days_in_month }, (_, i) => {
+          const key = `${p.month}-${String(i + 1).padStart(2, "0")}`;
+          const n = p.per_day[key] || 0;
+          const bg = n === 0 ? "#eee" : n > p.max_per_day ? "#d4a72c" : "#2da44e";
+          return el("div", { title: `${new Date(y, m - 1, i + 1).toDateString()}: ${n} post${n === 1 ? "" : "s"}`,
+            style: `width:9px;height:9px;border-radius:2px;background:${bg};` });
+        }));
+    };
+    const editRow = (p) => {
+      const t = nInput(p.target, 1, 500), mpd = nInput(p.max_per_day, 1, 50), md = nInput(p.min_days, 0, 31);
+      const note = el("input", { type: "text", maxlength: 300, value: p.note, placeholder: "Note (deal, amount...)", style: "width: 16em;" });
+      return el("div", { class: "row", style: "gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px;" },
+        el("span", { class: "small muted", text: "Target" }), t, el("span", { class: "small muted", text: "Count per day" }), mpd,
+        el("span", { class: "small muted", text: "Min days" }), md, note,
+        el("button", { class: "btn", text: "Save", onclick: async (e) => {
+          const out = await act(e.target, () => api("PATCH", `/admin/paid-creators/${p.user_id}`,
+            { target: +t.value, max_per_day: +mpd.value, min_days: +md.value, note: note.value }), "Saved");
+          if (out) RENDER.paidcreators(main, month);
+        } }),
+        el("button", { class: "btn danger", text: "Remove from list", onclick: async (e) => {
+          if (!(await confirmBox("Remove from the list?", `@${p.username} stops being counted and gets no more messages. You can add them back any time.`, "Remove", true))) return;
+          const out = await act(e.target, () => api("DELETE", `/admin/paid-creators/${p.user_id}`), "Removed");
+          if (out) RENDER.paidcreators(main, month);
+        } }));
+    };
+    const rows = r.creators.map((p) => el("div", { class: "card" },
+      el("div", { class: "row", style: "justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;" },
+        el("div", {},
+          el("a", { href: "#creators", onclick: (ev) => { ev.preventDefault(); openCreator(p.user_id); }, style: "font-weight:700;", text: p.display_name || p.username }),
+          el("span", { class: "muted small", text: ` @${p.username}` }),
+          p.can_notify ? null : el("span", { class: "small muted", text: " · notifications off" })),
+        el("span", { style: `font-weight:700;color:${colour[p.status] || "#555"};`, text: p.status_text })),
+      el("div", { class: "row", style: "gap:14px;align-items:center;flex-wrap:wrap;margin:8px 0;" },
+        el("div", { style: "font-size:24px;font-weight:700;", text: `${p.counted} / ${p.target}` }), bar(p),
+        el("div", { class: "small", text: `${p.days_posted} of ${p.min_days} days` + (p.posted > p.counted ? ` · ${p.posted} posted, ${p.posted - p.counted} over the ${p.max_per_day}-a-day limit` : "") }),
+        el("div", { class: "small muted", text: p.finished ? "Month over" :
+          `${p.days_left} days left · last post ${p.days_since_last === null ? "none yet" : p.days_since_last === 0 ? "today" : p.days_since_last === 1 ? "yesterday" : p.days_since_last + " days ago"}` })),
+      cal(p),
+      p.bunched_days.length ? el("div", { class: "small", style: "color:#9a6700;margin-top:4px;", text: `More than ${p.max_per_day} posts on: ${p.bunched_days.map((x) => +x.slice(8)).join(", ")}` }) : null,
+      !p.finished && p.status !== "done" && p.status !== "exceeded" && p.max_possible < p.target
+        ? el("div", { class: "small", style: "color:#cf222e;", text: `Can't reach ${p.target} this month any more (at most ${p.max_possible}).` }) : null,
+      p.queued ? el("div", { class: "small", style: "color:#0969da;", text: `${p.queued} post${p.queued === 1 ? "" : "s"} queued to go out on the coming days (Spread out paid creators' posts).` }) : null,
+      p.note ? el("div", { class: "small muted", text: p.note }) : null,
+      p.finished ? null : editRow(p)));
+    const who = el("input", { type: "search", maxlength: 200, placeholder: "Username, user ID or post link" });
+    const t = nInput(d.target, 1, 500), mpd = nInput(d.max_per_day, 1, 50), md = nInput(d.min_days, 0, 31);
+    const note = el("input", { type: "text", maxlength: 300, placeholder: "Note (deal, amount...)", style: "width: 16em;" });
+    const add = el("div", { class: "card" }, el("h3", { text: "Add a creator" }),
+      el("div", { class: "row", style: "gap:8px;flex-wrap:wrap;align-items:center;" }, who,
+        el("span", { class: "small muted", text: "Target" }), t, el("span", { class: "small muted", text: "Count per day" }), mpd,
+        el("span", { class: "small muted", text: "Min days" }), md, note,
+        el("button", { class: "btn", text: "Add", onclick: async (e) => {
+          if (!who.value.trim()) { toast("Type a username", true); return; }
+          const out = await act(e.target, () => api("POST", "/admin/paid-creators",
+            { user: who.value.trim(), target: +t.value, max_per_day: +mpd.value, min_days: +md.value, note: note.value }), "Added");
+          if (out) RENDER.paidcreators(main, month);
+        } })));
+    main.replaceChildren(...head("Paid creators",
+      `Creators Wano pays to post. Only ${d.max_per_day} posts a day count toward the target, and they must land on enough different days, so a pile on the last day doesn't count. Public posts that are still up. Green squares: days they posted; yellow: more than counts.`),
+      el("div", { class: "row", style: "gap:10px;align-items:center;flex-wrap:wrap;" }, pick,
+        el("span", { class: "small " + (r.switch_on ? "" : "muted"), text: r.switch_on ? "Reminders are on: creators get progress, nudges and applause; admins a Monday summary."
+          : "Reminders are off (Feature switches > Paid creator reminders). This page works either way." })),
+      ...(rows.length ? rows : [el("div", { class: "empty", text: "Nobody on the list yet." })]),
+      add);
   },
   async places(main) {
     const q = el("input", { type: "search", maxlength: 60, placeholder: "Search: Ntinda, Kololo, Yaba..." });

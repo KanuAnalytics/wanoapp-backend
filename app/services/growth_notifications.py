@@ -538,6 +538,11 @@ async def _comeback(db):
     return await comeback_nudges(db)
 
 
+async def _paid_creators(db):
+    from app.services import paid_creators
+    await paid_creators.run(db)
+
+
 async def _purge_messages(db):
     from app.services import messages
     return await messages.purge_messages(db)
@@ -570,7 +575,8 @@ class GrowthLoop:
                        asyncio.create_task(self._every(1800, _finish_challenges, "finish_challenges")),
                        asyncio.create_task(self._every(1800, _purge_quick, "purge_quick")),
                        asyncio.create_task(self._every(3600, _purge_messages, "purge_messages")),
-                       asyncio.create_task(self._every(1800, _comeback, "comeback_nudges"))]
+                       asyncio.create_task(self._every(1800, _comeback, "comeback_nudges")),
+                       asyncio.create_task(self._every(1800, _paid_creators, "paid_creators"))]
 
     async def stop(self):
         for t in self._tasks:

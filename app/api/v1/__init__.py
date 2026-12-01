@@ -79,6 +79,8 @@ from app.api.v1.admin_site import router as admin_site_router  # noqa: E402
 api_router.include_router(admin_site_router, prefix="/admin/site", tags=["admin"])
 from app.api.v1.admin_tv import router as admin_tv_router  # noqa: E402
 api_router.include_router(admin_tv_router, prefix="/admin/tv", tags=["admin"])
+from app.api.v1.paid_creators import router as paid_creators_router  # noqa: E402
+api_router.include_router(paid_creators_router, prefix="/admin/paid-creators", tags=["admin"])
 api_router.include_router(admin_router, prefix="/admin", tags=["admin"])
 from app.api.v1.get_links import router as get_links_router  # noqa: E402
 api_router.include_router(get_links_router, prefix="/get-links", tags=["growth"])

@@ -103,6 +103,7 @@ async def create_video_post(
     trial: bool = False,
     ai_generated: bool = False,
     challenge_id: Optional[str] = None,
+    spread: bool = False,
 ) -> str:
     """
     Saves the post, counts it on the user, and syncs it to Recombee. Returns the new video's id.
@@ -203,6 +204,9 @@ async def create_video_post(
         video_doc["status"] = "scheduled"
         video_doc["scheduled_at"] = scheduled_at
         video_doc["scheduled_timezone"] = scheduled_timezone
+        if spread:
+            # Held back by paid_spread (app/services/paid_creators.py), not by the creator.
+            video_doc["spread"] = True
         if challenge_id:
             video_doc["joined_challenge"] = str(challenge_id)
 

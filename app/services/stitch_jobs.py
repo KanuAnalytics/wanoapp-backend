@@ -399,6 +399,15 @@ async def _create_post(job: dict, stitched: dict) -> str:
     post = job.get("post") or {}
     duration = float(stitched.get("duration") or _requested_duration(job))
     reply_to = post.get("reply_to") if isinstance(post.get("reply_to"), dict) else None
+    scheduled_at = post.get("scheduled_at")
+    spread_at = None
+    if scheduled_at is None and reply_to is None and post.get("trial") is not True \
+            and (post.get("privacy") or "public") == "public":
+        from app.services import paid_creators
+        spread_at = await paid_creators.spread_slot(get_database(), job["creator_id"])
+        if spread_at is not None:
+            scheduled_at = spread_at
+            post = {**post, "scheduled_at": spread_at}
     video_id = await create_video_post(
         job["creator_id"],
         remote_url=stitched["file_url"],
@@ -418,14 +427,17 @@ async def _create_post(job: dict, stitched: dict) -> str:
         subcategory_id=post.get("subcategoryId"),
         supports_landscape=False,
         sound=post.get("sound"),
-        scheduled_at=post.get("scheduled_at"),
+        scheduled_at=scheduled_at,
         scheduled_timezone=post.get("scheduled_timezone"),
         reply_to=reply_to,
+        spread=spread_at is not None,
         points_category=post.get("points_category"),
         trial=post.get("trial") is True,
         ai_generated=post.get("ai_generated") is True,
         challenge_id=post.get("challenge_id") if isinstance(post.get("challenge_id"), str) else None,
     )
+    from app.services import paid_creators
+    await paid_creators.after_post(get_database(), job["creator_id"], spread_at)
     if not post.get("scheduled_at") and post.get("trial") is not True and (post.get("privacy") or "public") == "public":
         from app.services import mentions
         mentions.notify_later(get_database(), str(job["creator_id"]), post.get("description"), video_id)

@@ -329,6 +329,14 @@ async def post_video(
             from app.services import replies
             reply_to = await replies.target(get_database(), current_user, input.reply_to, input.reply_type)
 
+        # paid_spread: a paid creator's posts past today's limit go out on the next days.
+        spread_at = None
+        if scheduled_at is None and reply_to is None and not input.trial and input.privacy == "public":
+            from app.services import paid_creators
+            spread_at = await paid_creators.spread_slot(get_database(), current_user)
+            if spread_at is not None:
+                scheduled_at = spread_at
+
         video_id = await create_video_post(
             current_user,
             reply_to=reply_to,
@@ -357,7 +365,10 @@ async def post_video(
             sound=sound,
             scheduled_at=scheduled_at,
             scheduled_timezone=scheduled_timezone,
+            spread=spread_at is not None,
         )
+        from app.services import paid_creators
+        await paid_creators.after_post(get_database(), current_user, spread_at)
 
         if reply_to:
             from app.services import replies
