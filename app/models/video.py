@@ -36,8 +36,10 @@ class VideoMetadata(BaseModel):
 
 class VideoUrls(BaseModel):
     """Video URLs model"""
-    original: HttpUrl
-    hls_playlist: HttpUrl  # .m3u8 file
+    # Photo posts have no video track: create_video writes None for both of
+    # these. They stay optional so reading such a post back doesn't blow up.
+    original: Optional[HttpUrl] = None
+    hls_playlist: Optional[HttpUrl] = None  # .m3u8 file
     thumbnail: Optional[HttpUrl] = None
     preview: Optional[HttpUrl] = None
     download: Optional[HttpUrl] = None
@@ -84,10 +86,12 @@ class Video(BaseDocument):
     report_count: int = Field(default=0, ge=0)
 
 
+    supports_landscape: bool = Field(default=False)
     FEid: Optional[str] = None
     start: float = Field(default=0.0)
     end: Optional[float] = None  # Will be set to duration if not specified
     remoteUrl: Optional[str] = None
+    remoteUrl_CF: Optional[str] = None
     
     # Music used (if any)
     music_id: Optional[PyObjectId] = None
@@ -102,7 +106,7 @@ class Video(BaseDocument):
                 self.end = duration
             if self.video_type == VideoType.BITS and duration > 15:
                 raise ValueError("Bits videos must be 15 seconds or less")
-            elif self.video_type == VideoType.REGULAR and (duration < 15 or duration > 90):
+            elif self.video_type == VideoType.REGULAR and (duration < 15 or duration > 120):
                 raise ValueError("Regular videos must be between 15 and 90 seconds")
         return self
     

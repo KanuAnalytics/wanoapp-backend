@@ -4,19 +4,26 @@ app/main.py
 """
 
 
-from fastapi import FastAPI
+import asyncio
+import traceback
+
+from bson.errors import InvalidId
+from fastapi import Depends, FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, PlainTextResponse
 from contextlib import asynccontextmanager
 import logging
-from motor.motor_asyncio import AsyncIOMotorClient
 from app.core.config import settings
-from app.core.database import connect_to_mongo, close_mongo_connection
+from app.core.database import connect_to_mongo, close_mongo_connection, get_database
+from app.api.deps import require_admin
 from app.api.v1 import api_router  # This imports the router
 from app.graphql.schema import graphql_app
 from app.services.metrics_service import metrics_buffer
-from app.routes import upload_video
+from app.services.scheduled_publisher import scheduled_publisher
+from app.routes import upload_video, share, admin_page
+from app.services import recommendations
 from collections.abc import Mapping
-
 
 
 # Configure logging
@@ -85,21 +92,134 @@ async def ensure_indexes(db):
 async def lifespan(app: FastAPI):
     # Startup
     await connect_to_mongo()
-    # Ensure indexes
-    db = AsyncIOMotorClient(settings.MONGODB_URI)[settings.DATABASE_NAME]
-    await ensure_indexes(db)
+    # Ensure indexes on the shared connection (no second client to leak)
+    await ensure_indexes(get_database())
     await metrics_buffer.start()  # Start the metrics buffer
+    from app.services.tv_release import release_worker
+    release_worker.start()
+    await scheduled_publisher.start()  # Publishes scheduled posts when they come due
+    await recommendations.stats_sync.start()  # Pushes changed view/like counts to Recombee
+    import asyncio as _asyncio
+    app.state.recombee_repair = _asyncio.create_task(
+        recommendations.repair_schema_in_background())  # Missing Recombee properties, re-send once
+    from app.services.stuck_uploads import rescue_loop
+    await rescue_loop.start()  # Asks Cloudflare about uploads whose "ready" message was missed
+    from app.services.growth_notifications import growth_loop
+    growth_loop.start()  # Followers told about new posts; creator tips (app/services/growth_notifications.py)
+    from app.services.small_images import small_images_loop
+    small_images_loop.start()  # Small WebP copies of pictures for slow connections
     yield
     # Shutdown
+    repair = getattr(app.state, "recombee_repair", None)
+    if repair is not None and not repair.done():
+        repair.cancel()                     # don't leave it running past shutdown
+    await small_images_loop.stop()
+    await growth_loop.stop()
+    await rescue_loop.stop()
+    await recommendations.stats_sync.stop()
+    await release_worker.stop()
+    await scheduled_publisher.stop()
     await metrics_buffer.stop()   # Stop the metrics buffer
     await close_mongo_connection()
 
-# Create FastAPI app
+# Create FastAPI app.
 app = FastAPI(
     title=settings.APP_NAME,
     lifespan=lifespan,
     debug=settings.DEBUG
 )
+
+
+# Log unhandled errors and answer with a plain message instead of internals.
+# Note: Starlette only consults this handler when debug is off — with DEBUG=True
+# it replies with the raw Python traceback as the response body instead, which
+# the mobile client renders verbatim in an error toast. Keep DEBUG=False in any
+# deployed environment.
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request, exc):
+    logger.exception(
+        "UNHANDLED ERROR: %s %s%s",
+        request.method,
+        request.url.path,
+        "?" + request.url.query if request.url.query else "",
+    )
+    return JSONResponse(
+        {"detail": "Something went wrong. Please try again."},
+        status_code=500,
+    )
+
+# A malformed ObjectId in a path/body (e.g. /videos/notanid) is a client
+# error, not a server fault. Registered for the specific exception class so
+# it is matched before the generic Exception handler above.
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request, exc):
+    # FastAPI's default echoes the rejected input back; a NaN/Infinity there
+    # can't be written as JSON and turned a 422 into a 500.
+    errors = [{"loc": list(e.get("loc", [])), "msg": e.get("msg"), "type": e.get("type")} for e in exc.errors()]
+    if request.url.path in POST_PATHS:
+        # Which field a refused post failed on (never the value): see upload_attempts.
+        from app.services import upload_attempts
+        from app.core.database import get_database
+        fields = ", ".join(sorted({".".join(str(x) for x in e["loc"][1:]) or "body" for e in errors}))[:100]
+        await upload_attempts.note_refused(get_database(), None, POST_PATHS[request.url.path], 422, f"invalid {fields}")
+    return JSONResponse({"detail": errors}, status_code=422)
+
+
+POST_PATHS = {"/api/v1/videos/post": "post", "/api/v1/videos/stitch": "stitch"}
+
+
+@app.exception_handler(InvalidId)
+async def invalid_object_id_handler(request, exc):
+    return JSONResponse({"detail": "Invalid ID"}, status_code=400)
+
+
+# Request timeout: any request exceeding this is cancelled, logged, and returns 504.
+# Prevents hung awaits (deadlocks, dead connections) from spinning forever invisibly.
+REQUEST_TIMEOUT_SECONDS = 30
+# Paths where long-running requests are legitimate (large file uploads)
+TIMEOUT_EXEMPT_PREFIXES = ("/video/upload",)
+
+
+@app.middleware("http")
+async def timeout_middleware(request, call_next):
+    if request.url.path.startswith(TIMEOUT_EXEMPT_PREFIXES):
+        return await call_next(request)
+    try:
+        return await asyncio.wait_for(call_next(request), timeout=REQUEST_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        if request.url.path in POST_PATHS:
+            from app.services import upload_attempts
+            from app.core.database import get_database
+            await upload_attempts.note_refused(get_database(), None, POST_PATHS[request.url.path], 504, "Request timed out")
+        logger.error(
+            f"REQUEST TIMEOUT ({REQUEST_TIMEOUT_SECONDS}s): "
+            f"{request.method} {request.url.path}"
+            f"{'?' + request.url.query if request.url.query else ''}"
+        )
+        return JSONResponse({"detail": "Request timed out"}, status_code=504)
+
+
+@app.get("/debug/tasks", response_class=PlainTextResponse)
+async def dump_tasks(_admin: str = Depends(require_admin)):
+    """
+    Dump the current stack of every asyncio task in the event loop.
+    Use this while a request is hanging to see the exact line each
+    coroutine is parked on (e.g. waiting on a lock, DB call, network).
+    Admin only: stack frames expose internals.
+    """
+    out = []
+    tasks = asyncio.all_tasks()
+    out.append(f"total tasks: {len(tasks)}\n")
+    for task in tasks:
+        out.append(f"--- {task.get_name()} | done={task.done()} ---")
+        frames = task.get_stack(limit=8)
+        if not frames:
+            out.append("  (no stack — task done or not started)")
+        for f in frames:
+            out.append("".join(traceback.format_stack(f, limit=1)).rstrip())
+        out.append("")
+    return "\n".join(out)
+
 
 # Add CORS middleware
 app.add_middleware(
@@ -108,12 +228,25 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # Browsers hide non-safelisted response headers from JS unless listed
+    # here; React Native itself isn't affected, but a web client reading
+    # X-Has-More (feed v1 pagination) would be silently blocked without this.
+    expose_headers=["X-Has-More", "X-Next-Cursor"],
 )
+
+# Compressed replies for the app, behind the gzip_api switch (app/core/gzip_switch.py).
+# Innermost (next to the routes), so it sees each reply whole and can leave
+# small ones alone; the timeout and CORS layers pass the bytes through.
+from starlette.middleware import Middleware  # noqa: E402
+from app.core.gzip_switch import SwitchedGZip  # noqa: E402
+app.user_middleware.append(Middleware(SwitchedGZip))
 
 # Include the API router - THIS IS WHAT'S MISSING!
 app.include_router(api_router, prefix="/api/v1")
 
 app.include_router(upload_video.router)
+app.include_router(share.router)  # /v/{id} share links, sitemaps, app-link files
+app.include_router(admin_page.router)  # /admin: the admin page
 
 # Include GraphQL endpoint
 app.include_router(graphql_app, prefix="/graphql")

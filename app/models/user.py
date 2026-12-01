@@ -19,7 +19,8 @@ from app.models.base import (
 class UserBase(BaseModel):
     """Base user model with common fields"""
     username: str = Field(..., min_length=3, max_length=30)
-    email: EmailStr
+    email: Optional[EmailStr] = None
+    phone_number: Optional[str] = Field(None, pattern=r"^\+[1-9]\d{7,14}$")
     display_name: str = Field(..., min_length=1, max_length=100)
     bio: Optional[str] = Field(None, max_length=500)
     profile_picture: Optional[HttpUrl] = None
@@ -51,6 +52,14 @@ class UserBase(BaseModel):
     following_count: int = Field(default=0, ge=0)
     videos_count: int = Field(default=0, ge=0)
     likes_count: int = Field(default=0, ge=0)
+    
+    # New fields for blocking functionality
+    blocked_users: List[PyObjectId] = Field(
+        default_factory=list, description="Users that this user has blocked"
+    )
+    blocked_by: List[PyObjectId] = Field(
+        default_factory=list, description="Users who have blocked this user"
+    )
     
     @validator('gender')
     def validate_gender(cls, v):
