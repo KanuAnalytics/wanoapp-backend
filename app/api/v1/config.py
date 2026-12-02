@@ -64,7 +64,7 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 "more_categories", "content_guide", "tv_strip",
                 "quick_posts", "age_check", "whats_new", "signup_names",
                 "phone_signup", "code_login", "msg_plus", "msg_voice", "flyers",
-                "wide_fill", "quiet_counts", "follow_plus", "dark_nav", "photo_zoom", "photo_full", "places", "upload_retry", "paid_creators", "paid_spread",
+                "wide_fill", "quiet_counts", "follow_plus", "dark_nav", "photo_zoom", "photo_full", "places", "upload_retry", "paid_creators", "paid_spread", "post_writing",
                 "recombee_fast", "recombee_tune", "recombee_eu", "recombee_eu_only",
                 "lean_preload", "loop_cap", "data_saver", "fast_start", "quick_replies",
                 "tv_age_gate", "tv_loves", "tv_coming_soon", "tv_clips", "tv_downloads", "tv_pip", "tv_player_plus",

@@ -216,8 +216,9 @@ async def record_watch(db, video_id: str, *, logged_in: bool, portion: float,
 # ------------------------------------------------------------------ ranking
 
 def _showable() -> dict:
+    # Political posts aren't promoted (app/services/post_writing.py).
     return {"is_active": True, "privacy": "public", "isReadyToStream": {"$ne": False},
-            "status": {"$nin": ["scheduled", "publishing", "cancelled"]}}
+            "status": {"$nin": ["scheduled", "publishing", "cancelled"]}, "political": {"$ne": True}}
 
 
 async def _compute(db) -> List[Tuple[str, float, Optional[str], str]]:

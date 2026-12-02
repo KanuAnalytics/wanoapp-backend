@@ -87,6 +87,20 @@ _EMAILISH = re.compile(r"@[^@\s]+\.[A-Za-z]{2,}")
 _PHONEISH = re.compile(r"\+?\d[\d\s().-]{6,}\d")
 
 
+def masked(text) -> str:
+    """Phone numbers and email addresses taken out of text shown on the open web
+    (a seller's number stays in the app, not on wanoafrica.com)."""
+    t = _EMAILISH.sub(" ", str(text or ""))
+    # 9+ digits is a phone number; shorter runs are years, prices and dates.
+    # Numbers inside a link (an id after "=", "/" or "-") are left alone.
+    def hide(m):
+        before = m.string[m.start() - 1] if m.start() else " "
+        if before in "=/-_#" or before.isalnum() or sum(c.isdigit() for c in m.group(0)) < 9:
+            return m.group(0)
+        return "•••"
+    return _PHONEISH.sub(hide, t)
+
+
 def private_text(text) -> bool:
     """Looks like an email address or a phone number: never shown on the open web."""
     t = str(text or "")
@@ -113,10 +127,19 @@ def handle_url(username: str) -> str:
     return f"{SITE}/@{quote(username.strip(), safe='')}"
 
 
+def _public_writing(v: dict) -> Optional[dict]:
+    """A post's lines (one per photo), card colour and language for its page."""
+    from app.services.post_writing import writing_for_feed
+    w = writing_for_feed(v)
+    if w and w.get("lines"):
+        w["lines"] = [_clip(masked(x), 120) for x in w["lines"]]
+    return w
+
+
 def _post(v: dict) -> dict:
     from app.services import thumbnails
     photo = bool(v.get("images")) and (v.get("media_type") == "photo" or v.get("type") == "photo" or not v.get("urls"))
-    return {"id": str(v["_id"]), "title": _clip(v.get("title") or v.get("description"), 90),
+    return {"id": str(v["_id"]), "title": _clip(masked(v.get("title") or v.get("description")), 90),
             "thumbnail": _https(thumbnails.best_thumbnail(v)), "views": int(v.get("views_count") or 0),
             "likes": int(v.get("likes_count") or 0), "photo": photo, "url": f"{SITE}/v/{v['_id']}",
             "created_at": (v.get("published_at") or v.get("created_at")).isoformat() + "Z"
@@ -701,7 +724,9 @@ async def video(db, video_id: str) -> Optional[dict]:
     when = v.get("published_at") or v.get("created_at")
     return {
         "_id": str(v["_id"]), "limited": False, "unlisted": v.get("privacy") == "unlisted",
-        "title": _clip(v.get("title"), 120) or None, "description": _clip(v.get("description"), 2000),
+        "title": _clip(masked(v.get("title")), 120) or None,
+        "description": _clip(masked(v.get("description")), 5000),
+        "writing": _public_writing(v),
         "views_count": int(v.get("views_count") or 0), "likes_count": int(v.get("likes_count") or 0),
         "comments_count": int(v.get("comments_count") or 0),
         "remoteUrl_CF": _stream_url(v), "urls": {"thumbnail": _https(thumbnails.best_thumbnail(v))},

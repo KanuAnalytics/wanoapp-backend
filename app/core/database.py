@@ -101,6 +101,8 @@ async def create_indexes():
         (d.videos, [("is_active", 1), ("privacy", 1), ("created_at", -1)], {}),
         (d.videos, [("creator_id", 1), ("created_at", -1)], {}),
         (d.videos, [("stream_uid", 1)], {"partialFilterExpression": {"stream_uid": {"$type": "string"}}}),
+        # Admin > Political posts (app/services/post_writing.py): only the few marked political.
+        (d.videos, [("political", 1), ("created_at", -1)], {"partialFilterExpression": {"political": True}}),
         # Not partial: also indexes posts with no stream_uid (as null), so the URL
         # fallback in stream_uid_exact_query / reference_query doesn't scan everything.
         (d.videos, [("stream_uid", 1), ("creator_id", 1)], {}),

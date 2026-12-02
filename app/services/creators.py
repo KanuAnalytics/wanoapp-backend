@@ -298,6 +298,8 @@ async def first_viewers(db, excluded_oids: List[ObjectId], own: Optional[ObjectI
         q["creator_id"] = {"$ne": own}
     from app.services.moderation import not_flagged
     q.update(not_flagged())     # one trusted report pauses first viewers
+    from app.services.post_writing import NOT_POLITICAL
+    q.update(NOT_POLITICAL)     # politics: allowed, not promoted
     docs = await db.videos.find(q, {"creator_id": 1, "created_at": 1}).sort(
         [("created_at", -1), ("_id", -1)]).limit(CANDIDATE_LIMIT).to_list(length=CANDIDATE_LIMIT)
 

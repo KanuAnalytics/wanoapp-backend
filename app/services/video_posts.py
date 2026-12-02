@@ -104,6 +104,7 @@ async def create_video_post(
     ai_generated: bool = False,
     challenge_id: Optional[str] = None,
     spread: bool = False,
+    extra: Optional[dict] = None,
 ) -> str:
     """
     Saves the post, counts it on the user, and syncs it to Recombee. Returns the new video's id.
@@ -209,6 +210,10 @@ async def create_video_post(
             video_doc["spread"] = True
         if challenge_id:
             video_doc["joined_challenge"] = str(challenge_id)
+
+    if extra:
+        # Posts: writing (app/services/post_writing.py): only its own fields.
+        video_doc.update({k: v for k, v in extra.items() if k in ("writing", "political")})
 
     result = await db.videos.insert_one(video_doc)
 

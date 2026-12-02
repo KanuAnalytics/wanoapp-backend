@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, 
 from app.core.database import get_database
 from app.api.deps import get_current_user, get_optional_active_user, oauth2_scheme_optional
 from app.services.metrics_service import metrics_buffer
-from app.services import for_you, new_feed, thumbnails, trending
+from app.services import for_you, new_feed, post_writing, thumbnails, trending
 from app.services.recommendations import viewer_id
 from pydantic import BaseModel
 from bson import ObjectId
@@ -70,6 +70,8 @@ class FeedVideo(BaseModel):
     rank: Optional[int] = None
     rank_change: Optional[Union[int, str]] = None
     views_last_hour: Optional[int] = None
+    # Posts: writing (post_writing switch): {"lines": [...], "card": "green", "language": "Luganda"}.
+    writing: Optional[dict] = None
 
 
 def _count(value) -> int:
@@ -114,6 +116,7 @@ def _feed_video(video: dict, **fields) -> FeedVideo:
         supports_landscape=bool(video.get("supports_landscape")),
         created_at=video.get("created_at"),
         sound=sound if isinstance(sound, dict) and sound.get("title") else None,
+        writing=post_writing.writing_for_feed(video),
         **fields,
     )
 
@@ -314,13 +317,17 @@ async def get_feed(
                         exclude_creator_ids.update(following_oids)
 
             match_conditions.update({"privacy": "public"})
+            # Political posts reach people who follow the writer, not strangers (post_writing).
+            followed = [ObjectId(u) for u in (user_doc or {}).get("following", []) if ObjectId.is_valid(str(u))]
+            match_conditions["$or"] = [{"political": {"$ne": True}}, {"creator_id": {"$in": followed[:2000]}}]
             if exclude_creator_ids:
                 match_conditions["creator_id"] = {"$nin": list(exclude_creator_ids)}
         else:
-            # Anonymous feed: show public, active videos only
+            # Anonymous feed: show public, active videos only (no political posts)
             match_conditions.update(
                 {
                     "privacy": "public",
+                    "political": {"$ne": True},
                 }
             )
 
@@ -365,7 +372,7 @@ async def get_feed(
                     "thumbnail": "$urls.thumbnail",
                     "media_type": {"$ifNull": ["$media_type", "video"]},
                     "images": {"$ifNull": ["$images", []]},
-                    "sound": 1,
+                    "sound": 1, "writing": 1,
                     "is_active": 1,
                     "supports_landscape": 1,
                     "user": {
@@ -529,7 +536,7 @@ async def get_feed(
                     "thumbnail": "$urls.thumbnail",
                     "media_type": {"$ifNull": ["$media_type", "video"]},
                     "images": {"$ifNull": ["$images", []]},
-                    "sound": 1,
+                    "sound": 1, "writing": 1,
                     "privacy": 1,
                     "supports_landscape": 1,
                     "created_at": 1,
@@ -693,7 +700,7 @@ async def get_feed_v2(
             "thumbnail": "$urls.thumbnail",
             "media_type": {"$ifNull": ["$media_type", "video"]},
             "images": {"$ifNull": ["$images", []]},
-            "sound": 1, "supports_landscape": 1, "created_at": 1,
+            "sound": 1, "writing": 1, "supports_landscape": 1, "created_at": 1,
             "user": {
                 "username": "$creator.username",
                 "display_name": "$creator.display_name",
@@ -789,7 +796,7 @@ async def _hydrate_trending(db, oids: list, user_doc: dict, extra: Optional[dict
             "title": 1, "description": 1, "remoteUrl": 1, "remoteUrl_CF": 1,
             "views_count": 1, "likes_count": 1, "comments_count": 1,
             "thumbnail": "$urls.thumbnail", "media_type": {"$ifNull": ["$media_type", "video"]},
-            "images": {"$ifNull": ["$images", []]}, "sound": 1, "supports_landscape": 1, "created_at": 1,
+            "images": {"$ifNull": ["$images", []]}, "sound": 1, "writing": 1, "supports_landscape": 1, "created_at": 1,
             "user": {"username": "$creator.username", "display_name": "$creator.display_name",
                      "profile_picture": "$creator.profile_picture", "is_active": "$creator.is_active", "tier": "$creator.tier"},
         }},

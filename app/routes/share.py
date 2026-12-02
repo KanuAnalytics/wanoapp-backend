@@ -233,8 +233,12 @@ def _meta(video: dict, creator: dict) -> dict:
 
     vid = str(video["_id"])
     name = _clean(creator.get("display_name") or creator.get("username"), 60) or "Wano"
-    desc_src = video.get("description") or ""
-    title = _clean(video.get("title"), _TITLE_MAX) or _clean(desc_src, _TITLE_MAX) or f"{name} on Wano"
+    from app.services.public_site import masked
+    from app.services.post_writing import writing_for_feed
+    # Phone numbers and email addresses never go on the open web or into link previews.
+    desc_src = masked(video.get("description") or "")
+    title = _clean(masked(video.get("title") or ""), _TITLE_MAX) or _clean(desc_src, _TITLE_MAX) or f"{name} on Wano"
+    writing = writing_for_feed(video) or {}
     description = _clean(desc_src, _DESC_MAX) or f"Watch {name} on Wano"
     host, uid = _stream(video)
     photo = _is_photo(video)
@@ -259,6 +263,9 @@ def _meta(video: dict, creator: dict) -> dict:
         "canon": f"{SITE}/pages/feed/{vid}" if _BRAND["on"] else share_url(vid),
         "uploaded": _iso(video.get("published_at") or video.get("created_at")),
         "duration": None if photo else _iso_duration(video.get("duration")),
+        # Posts: the whole write-up (paragraphs kept) and a line under each photo.
+        "paragraphs": [_clean(p, 5000) for p in re.split(r"\n\s*\n", desc_src[:5000]) if p.strip()][:40],
+        "lines": [_clean(masked(x), 120) for x in (writing.get("lines") or [])],
     }
 
 
@@ -440,8 +447,11 @@ async def watch_page(video_id: str, request: Request):
     m = _meta(video, creator)
 
     if m["photo"]:
+        lines = m["lines"]
         media = '<div class="photos">' + "".join(
-            f'<div class="frame"><img src="{_e(u)}" alt=""></div>' for u in m["images"]) + "</div>"
+            f'<div class="frame"><img src="{_e(u)}" alt="{_e(lines[i] if i < len(lines) else "")}"></div>'
+            + (f'<p class="by">{_e(lines[i])}</p>' if i < len(lines) and lines[i] else "")
+            for i, u in enumerate(m["images"])) + "</div>"
     else:
         media = (f'<div class="frame"><iframe src="{_e(m["player"])}" loading="eager" '
                  'allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture;" '
@@ -495,7 +505,7 @@ async def watch_page(video_id: str, request: Request):
 <style>{_STYLE}</style></head>
 <body><main>{media}
 <h1>{_e(m["title"])}</h1>
-<p>{_e(m["description"])}</p>
+{"".join(f"<p>{_e(p)}</p>" for p in m["paragraphs"]) if m["photo"] and m["paragraphs"] else f"<p>{_e(m['description'])}</p>"}
 <div class="by">{_e(m["creator"])} · Wano</div>
 {_cta(m["id"])}</main></body></html>"""
     cache = "private, max-age=60" if m["unlisted"] else "public, max-age=300"

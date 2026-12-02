@@ -85,6 +85,13 @@ def showable_filter() -> dict:
     }
 
 
+def discover_filter() -> dict:
+    """showable_filter() for posts picked for people who don't follow the writer:
+    political posts stay out (app/services/post_writing.py)."""
+    from app.services.post_writing import NOT_POLITICAL
+    return {**showable_filter(), **NOT_POLITICAL}
+
+
 def variant_for(viewer: str) -> str:
     rollout = max(0, min(100, int(getattr(settings, "FOR_YOU_MIX_ROLLOUT", 50))))
     bucket = int(hashlib.sha256(viewer.encode()).hexdigest()[:8], 16) % 100
@@ -165,7 +172,7 @@ async def _docs_for(db, ids: List[str], excluded: set) -> List[dict]:
     oids = [ObjectId(i) for i in ids if i not in excluded]
     if not oids:
         return []
-    docs = await db.videos.find({"_id": {"$in": oids}, **showable_filter()},
+    docs = await db.videos.find({"_id": {"$in": oids}, **discover_filter()},
                                 {"creator_id": 1, "created_at": 1}).to_list(length=len(oids))
     by_id = {str(d["_id"]): d for d in docs}
     return [by_id[i] for i in ids if i in by_id]
@@ -191,7 +198,7 @@ async def _local(db, city_key: str, excluded_oids, own) -> List[dict]:
     ids = [i for i in ids if i != own]
     if not ids:
         return []
-    q = {**showable_filter(), "moderation.state": {"$nin": ["held", "removed"]}, "creator_id": {"$in": ids},
+    q = {**discover_filter(), "moderation.state": {"$nin": ["held", "removed"]}, "creator_id": {"$in": ids},
          "created_at": {"$gte": _now() - timedelta(days=LOCAL_DAYS)}}
     if excluded_oids:
         q["_id"] = {"$nin": excluded_oids}
@@ -220,11 +227,11 @@ async def _popular_pool(db) -> List[dict]:
     """Most-liked posts of the last 60 days plus the newest, shared by every
     request for POPULAR_POOL_SECONDS (sorting by likes has no index, so doing it
     per request read two months of posts each time Recombee came up short)."""
-    q = {**showable_filter(), "created_at": {"$gte": _now() - timedelta(days=60)}}
+    q = {**discover_filter(), "created_at": {"$gte": _now() - timedelta(days=60)}}
     docs = await db.videos.find(q, {"creator_id": 1, "created_at": 1}
                                 ).sort("likes_count", -1).limit(POPULAR_POOL_SIZE).to_list(POPULAR_POOL_SIZE)
     seen = {d["_id"] for d in docs}
-    newest = await db.videos.find(showable_filter(), {"creator_id": 1, "created_at": 1}
+    newest = await db.videos.find(discover_filter(), {"creator_id": 1, "created_at": 1}
                                   ).sort("created_at", -1).limit(150).to_list(150)
     return docs + [d for d in newest if d["_id"] not in seen]
 
@@ -243,7 +250,7 @@ async def _popular_backup(db, excluded_oids, own) -> List[dict]:
     # The pool can be a few minutes old: re-check these few by id (cheap) so a post
     # made private or deleted since never slips through.
     if docs:
-        ok = {d["_id"] async for d in db.videos.find({"_id": {"$in": [d["_id"] for d in docs]}, **showable_filter()},
+        ok = {d["_id"] async for d in db.videos.find({"_id": {"$in": [d["_id"] for d in docs]}, **discover_filter()},
                                                      {"_id": 1})}
         docs = [d for d in docs if d["_id"] in ok]
     return docs

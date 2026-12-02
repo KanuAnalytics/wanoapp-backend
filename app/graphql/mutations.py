@@ -316,6 +316,14 @@ class Mutation(VideoEditorMutation, CommentMutations):
         if input.comments_enabled is not None:
             update_data["comments_enabled"] = input.comments_enabled
         update_data["updated_at"] = datetime.utcnow()
+        # Posts: writing: an edit is checked like a new post (length, new accounts, politics).
+        from fastapi import HTTPException
+        from app.services import post_writing
+        try:
+            update_data.update(await post_writing.on_edit(
+                db, user_id, video, title=input.title, description=input.description))
+        except HTTPException as e:
+            raise Exception(e.detail)
 
         await db.videos.update_one({"_id": vid}, {"$set": update_data})
 

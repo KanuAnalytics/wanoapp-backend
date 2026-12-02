@@ -132,7 +132,7 @@ $("logout").addEventListener("click", () => logout());
 // ------------------------------------------------------------ navigation
 
 const PAGES = [
-  ["overview", "Overview"], ["payouts", "Payouts"], ["pool", "Cash pool"], ["creators", "Creators"], ["paidcreators", "Paid creators"],
+  ["overview", "Overview"], ["payouts", "Payouts"], ["pool", "Cash pool"], ["creators", "Creators"], ["paidcreators", "Paid creators"], ["political", "Political posts"],
   ["kampala", "Kampala growth"], ["whatsapp", "WhatsApp"], ["moderation", "Reported posts"], ["messagereports", "Reported messages"], ["quickreports", "Reported quick posts"], ["commentreports", "Reported comments"], ["safety", "Safety record"], ["mod", "Moderation"], ["staff", "Staff"], ["team", "Wano Team"], ["whatsnew", "What's new"], ["challenges", "Challenges"], ["picks", "Wano Picks"], ["studio", "Studio"], ["music", "Music library"], ["cities", "Cities"], ["categories", "Categories"], ["films", "Film submissions"], ["tvtitles", "Wano TV titles"], ["tvnumbers", "Wano TV numbers"], ["tvstrip", "Wano TV strip"], ["siteenq", "Website enquiries"], ["sitemail", "Mailing list"], ["sitedel", "Account deletion"], ["flyers", "Local flyers"], ["places", "Places"], ["failedups", "Failed uploads"], ["switches", "Feature switches"], ["updates", "Force update"], ["speed", "Speed"], ["storage", "Video storage"], ["log", "Activity log"],
 ];
 let current = "overview";
@@ -197,6 +197,7 @@ const FEATURES = {
   dark_nav: ["Dark bottom bar on videos", "On Home and Wano TV the bottom bar is Wano's dark charcoal instead of a white card over the video; Wano green stays the active colour. Other screens keep the white bar. Needs app 2.3.39."],
   photo_full: ["Full-screen photos", "Photo posts use the whole screen like videos (dark header and caption over the picture) instead of a white header and white panel around a smaller photo. Needs app 2.3.40."],
   photo_zoom: ["Pinch to zoom photos (Android)", "Two fingers zoom into a photo post on Android, letting go springs back. iPhone already zooms. Needs app 2.3.39."],
+  post_writing: ["Posts: writing", "Photo posts can carry a write-up of up to 5,000 characters, a line under each photo, a colour card for posts with words and no photos, and the language they're written in. Cards, and long posts with the new writing, open once an account is 3 days old and one of its posts has had 5 views. Posts that read as political stay on the profile and with followers but are kept out of For You, New (for people who don't follow the writer), Trending and first viewers; see the Political posts page. Edits are checked the same way. Needs the new app; old apps show these as normal photo posts. (Phone numbers and email addresses are hidden on wanoafrica.com and in link previews whether this is on or off.)"],
   paid_spread: ["Spread out paid creators' posts", "For creators on the Paid creators page only: when they post more than their daily limit (2) in a day, the extra posts aren't published at once. They're saved as scheduled posts and go out 2 a day (10:00 and 19:00 their time) on the following days, and count on the day they go out. The creator gets one message that day saying so; the posts are under Scheduled posts, where they can still edit or cancel them. Replies, private and unlisted posts and posts they scheduled themselves are never moved. Ordinary users are never affected. Server only."],
   paid_creators: ["Paid creator reminders", "Creators on the Paid creators page get a push when they reach 5, 10 and 15 videos, when they hit their target, applause each time they go past it, a heads-up when they post more in a day than counts, and a nudge after 3 days without a post (one message a day at most, never at night). Admins get a Monday-morning summary. The Paid creators page works with this off; only the messages wait for it. Server only: works on every app version."],
   upload_retry: ["Keep trying broken uploads", "When a video upload breaks (weak signal, app closed), the app starts it again on the same Cloudflare upload, which carries on from what already arrived, up to 6 tries within 22 hours, instead of the post silently failing. About 1 upload in 7 broke this way in November 2026. The file stays on the phone until it's done. Needs app 2.3.42."],
@@ -568,6 +569,25 @@ const RENDER = {
       a.refusal_reasons.length ? el("table", {}, el("tbody", {}, ...a.refusal_reasons.map((x) => el("tr", {}, el("td", { text: x.reason }), el("td", { text: num(x.count) })))))
         : el("div", { class: "empty", text: "None yet." }));
   },
+  async political(main) {
+    const r = await api("GET", "/admin/posts/political");
+    const cards = r.items.map((p) => el("div", { class: "card" },
+      el("div", { class: "row", style: "gap:12px;align-items:flex-start;" },
+        p.image ? el("img", { src: p.image, alt: "", style: "width:64px;height:80px;object-fit:cover;border-radius:8px;" }) : el("span"),
+        el("div", { style: "flex:1;min-width:0;" },
+          el("div", { style: "font-weight:700;", text: p.title || "(no title)" }),
+          el("div", { class: "small", style: "white-space:pre-wrap;", text: p.text }),
+          el("div", { class: "small muted", text: `${new Date(p.created_at).toLocaleString()} · marked by ${p.by === "auto" ? "the check" : "an admin"} · post ${p.id}` })),
+        el("button", { class: "btn secondary small", text: "Not political", onclick: async (e) => {
+          const out = await act(e.target, () => api("POST", `/admin/posts/${p.id}/political`, { political: false }), "Back in discovery");
+          if (out) e.target.closest(".card").remove();
+        } }))));
+    main.replaceChildren(...head("Political posts",
+      "Posts the writing check read as political. They stay on the writer's profile and reach their followers, but stay out of For You, New (for people who don't follow the writer), Trending and first viewers. Politics is allowed, not promoted. Mark one Not political if the check got it wrong."),
+      ...(r.on ? [] : [el("p", { class: "small muted", text: "The Posts: writing switch is off, so new posts aren't being checked yet." })]),
+      ...(cards.length ? cards : [el("div", { class: "empty", text: "Nothing marked political." })]));
+  },
+
   async paidcreators(main, month) {
     const r = await api("GET", "/admin/paid-creators" + (month ? "?month=" + encodeURIComponent(month) : ""));
     const d = r.defaults;

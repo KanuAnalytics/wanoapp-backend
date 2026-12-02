@@ -153,6 +153,11 @@ class VideoPost(BaseModel):
     ai_generated: StrictBool = False
     # Joined from a challenge's Join button (challenge_fair); the hashtag still works too.
     challenge_id: Optional[str] = Field(None, max_length=24)
+    # Posts: writing (app/services/post_writing.py, post_writing switch). A line
+    # under each photo, a colour card (images[0] is the card the app drew), the language.
+    photo_lines: Optional[List[str]] = Field(None, max_length=10)
+    card: Optional[str] = Field(None, max_length=12)
+    language: Optional[str] = Field(None, max_length=40)
 
 class StitchClip(BaseModel):
     url: str
@@ -222,6 +227,8 @@ class VideoUpdate(BaseModel):
     categories: Optional[List[str]] = None
     remix_enabled: Optional[bool] = None
     comments_enabled: Optional[bool] = None
+    # Posts: writing: replace the lines under the photos ([] clears them).
+    photo_lines: Optional[List[str]] = Field(None, max_length=10)
 
 class VideoResponse(BaseModel):
     id: str = Field(alias="_id")
@@ -253,6 +260,8 @@ class VideoResponse(BaseModel):
     urls: Optional[dict] = None
     user: Optional[dict] = None
     supports_landscape: bool = False
+    # Posts: writing (app/services/post_writing.py): lines, card, language.
+    writing: Optional[dict] = None
 
     class Config:
         populate_by_name = True
@@ -266,6 +275,9 @@ class VideoResponse(BaseModel):
             for key, default in (("images", []), ("media_type", "video"), ("supports_landscape", False), ("start", 0.0)):
                 if key in data and data[key] is None:
                     data[key] = default
+            if "writing" in data:
+                from app.services.post_writing import writing_for_feed
+                data["writing"] = writing_for_feed(data)
         return data
 
 @router.post("/post", status_code=status.HTTP_201_CREATED)
@@ -312,6 +324,11 @@ async def post_video(
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail="This video is already used by another post",
                     )
+
+        from app.services import post_writing
+        writing_extra = await post_writing.prepare(
+            get_database(), current_user, media_type=input.media_type, images=input.images, title=input.title,
+            description=input.description, lines=input.photo_lines, card=input.card, language=input.language)
 
         # Only photo posts play a separate song; a video's song is mixed in by /stitch.
         sound = await sound_for_post(input.sound_id) if is_photo_post and input.sound_id else None
@@ -366,6 +383,7 @@ async def post_video(
             scheduled_at=scheduled_at,
             scheduled_timezone=scheduled_timezone,
             spread=spread_at is not None,
+            extra=writing_extra,
         )
         from app.services import paid_creators
         await paid_creators.after_post(get_database(), current_user, spread_at)
@@ -950,6 +968,13 @@ async def update_video(
     update_data = {
         k: v for k, v in video_update.dict(exclude_unset=True).items()
     }
+    # Posts: writing: an edit is checked like a new post (length, new accounts,
+    # politics), and the photo lines live under writing.lines.
+    from app.services import post_writing
+    new_lines = update_data.pop("photo_lines", None)
+    update_data.update(await post_writing.on_edit(
+        db, current_user, video, title=update_data.get("title"), description=update_data.get("description"),
+        lines=new_lines))
     if "privacy" in update_data and update_data["privacy"] is None:
         del update_data["privacy"]
     if "privacy" in update_data and moderation.is_held(video):
