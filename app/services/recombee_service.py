@@ -40,7 +40,7 @@ POOL_SIZE = 32
 
 # ------------------------------------------------------------------ the switch
 
-_switch = {"on": False, "tune": False, "eu": False, "eu_only": False, "at": -1e9}
+_switch = {"on": False, "tune": False, "eu": False, "eu_only": False, "quick": False, "at": -1e9}
 _switch_lock = asyncio.Lock()
 
 
@@ -64,6 +64,23 @@ def eu_on() -> bool:
     """Last known value of "recombee_eu" (no database read): the new database
     answers, and the old one becomes the copy. Only when one is configured."""
     return _switch["eu"] and new_client is not None
+
+
+# "recombee_quick" (off by default): For You stops waiting for Recombee after
+# QUICK_MS instead of 5 s and fills the page from Wano's own picks (people you
+# follow, local, popular). Recombee's slowest For You answer on 1-2 Dec 2026
+# was 1.3 s, so this only cuts in when Recombee is having a bad moment.
+QUICK_MS = 2000
+SLOW_MS = 5000
+
+
+async def read_timeout_ms() -> int:
+    await refresh_switch()
+    return QUICK_MS if _switch["quick"] else SLOW_MS
+
+
+def quick_on() -> bool:
+    return _switch["quick"]
 
 
 def eu_only_on() -> bool:
@@ -95,6 +112,7 @@ async def refresh_switch() -> bool:
             _switch["tune"] = now.get("recombee_tune") is True
             _switch["eu"] = now.get("recombee_eu") is True
             _switch["eu_only"] = now.get("recombee_eu_only") is True
+            _switch["quick"] = now.get("recombee_quick") is True
         except Exception:
             logger.warning("recombee_fast: couldn't read the switch, keeping %s", _switch["on"])
         _switch["at"] = time.monotonic()
@@ -197,7 +215,7 @@ def stats() -> dict:
         kinds[kind] = {"ok": s["ok"], "failed": s["failed"],
                        "fail_rate": round(s["failed"] / n, 4) if n else 0,
                        "avg_ms": round(s["ms"] / n) if n else None, "max_ms": round(s["max_ms"])}
-    return {"since": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(_started)), "fast": fast_on(),
+    return {"since": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(_started)), "fast": fast_on(), "quick": quick_on(),
             "region": str(getattr(settings, "RECOMBEE_REGION", "us-west")),
             "moving_to": (str(getattr(settings, "RECOMBEE_NEW_REGION", "")) if new_client is not None else None),
             "answering": (str(getattr(settings, "RECOMBEE_NEW_REGION", "")) if eu_on()

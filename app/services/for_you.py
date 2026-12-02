@@ -136,17 +136,26 @@ async def _personal(viewer: str, scenario: str, count: int, next_recomm_id: Opti
                     user_tags: List[str]):
     """(ids, recomm_id) from Recombee; ([], None) if it fails."""
     from app.services import recombee_service
+    from recombee_api_client.exceptions import ApiTimeoutException
     tuned = await recombee_service.tune_on()
+    limit_ms = await recombee_service.read_timeout_ms()
     if next_recomm_id:
         # The next page of a chain. If Recombee no longer knows the chain (an
         # app holding an id from before a region move, or one past its 30
         # minutes), start a fresh one instead of serving no picks at all.
         try:
             req = RecommendNextItems(next_recomm_id, count)
-            req.timeout = 5000
+            req.timeout = limit_ms
             result = await recombee_send(req) or {}
             ids = [r.get("id") for r in result.get("recomms", []) if ObjectId.is_valid(r.get("id", ""))]
             return ids, result.get("recommId")
+        except ApiTimeoutException:
+            if recombee_service.quick_on():
+                # Recombee is slow right now: asking again would make the
+                # person wait twice. Wano's own picks fill this page.
+                logger.info("Recombee next page timed out; filling from Wano's own sources")
+                return [], None
+            logger.info("Recombee chain %s not usable; starting a fresh one", next_recomm_id[:40])
         except Exception:
             logger.info("Recombee chain %s not usable; starting a fresh one", next_recomm_id[:40])
     try:
@@ -159,7 +168,7 @@ async def _personal(viewer: str, scenario: str, count: int, next_recomm_id: Opti
         if user_tags:
             kw["booster"] = "if size(intersection(context_user[\"tags\"], 'hashtags')) > 0 then 1.5 else 1"
         req = RecommendItemsToUser(viewer, count, **kw)
-        req.timeout = 5000
+        req.timeout = limit_ms
         result = await recombee_send(req) or {}
         ids = [r.get("id") for r in result.get("recomms", []) if ObjectId.is_valid(r.get("id", ""))]
         return ids, result.get("recommId")
