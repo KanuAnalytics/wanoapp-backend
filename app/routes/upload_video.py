@@ -97,7 +97,6 @@ async def upload_video(
 
     max_size = max_upload_size(filename)
     tmp_path = None
-    cleaned_path = None
     try:
         # Stream to disk, refusing the upload as soon as it passes the limit,
         # instead of reading an unbounded body into memory.
@@ -119,12 +118,7 @@ async def upload_video(
         if file_size == 0:
             raise HTTPException(status_code=400, detail="Empty file")
 
-        store_path = tmp_path
-        if isImage:
-            # photo_clean switch: no GPS or camera data on the public CDN, HEIC as JPEG, huge photos made smaller.
-            from app.services import photo_clean
-            store_path, filename, cleaned_path = await photo_clean.maybe_clean(get_database(), tmp_path, filename)
-        success, result, object_key = await upload_path_to_spaces(store_path, filename, isAudio=isAudio, isImage=isImage)
+        success, result, object_key = await upload_path_to_spaces(tmp_path, filename, isAudio=isAudio, isImage=isImage)
 
         if not success:
             logger.error("Spaces upload failed for %s: %s", filename, result)
@@ -155,12 +149,11 @@ async def upload_video(
         logger.exception("Upload of %s failed", filename)
         raise HTTPException(status_code=500, detail="Server error")
     finally:
-        for path in (tmp_path, cleaned_path):
-            if path:
-                try:
-                    os.remove(path)
-                except OSError:
-                    pass
+        if tmp_path:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
         try:
             await video.close()
         except Exception:
