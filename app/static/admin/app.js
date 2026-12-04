@@ -228,6 +228,7 @@ const FEATURES = {
   photo_clean: ["Photos: clean on upload", "Photos are tidied as they're uploaded, before they go on the public CDN: the GPS position and other camera data are removed (on 4 Dec, 3 of 119 recent photos still showed where they were taken), iPhone HEIC photos become JPEGs every browser and WhatsApp can show, and photos bigger than 2160 px or 1.5 MB are made smaller (JPEG, quality 85). Stickers and logos with see-through parts, animated GIFs and small clean JPEGs are stored as sent. If anything goes wrong the photo is stored as sent, so uploads never fail because of this. Works for every app version. Photos already uploaded aren't changed."],
   share_photo_small: ["Share pages: small photos", "Photo posts' pages on wanoafrica.com show the small copies of the photos (about 100-200 KB instead of up to 3 MB) once they're made, and their WhatsApp/Facebook preview picture is a small JPEG (about 720 px, no camera data) that WhatsApp always shows; before, a big or iPhone HEIC photo could leave the preview blank. Works for every app version."],
   photo_shrink: ["Photos: smaller uploads (app)", "App 2.3.67+: photos are made into a 1080 x 1350 JPEG on the phone before they're uploaded, instead of sending the phone's original (1 in 5 recent photos was over 2 MB). Faster and cheaper to post on mobile data, and fewer failed uploads on a weak signal. If the phone can't shrink a photo, the original is sent as before. Older apps ignore this."],
+  studio_photos: ["Studio: photo posts", "Admin > Studio can make photo posts for house accounts, as well as videos: 1-10 photos, words up to 5,000 characters, a line under each photo and the language, like Posts in the app. Photos are cleaned as they're uploaded (no GPS or camera data). Nothing goes live until an admin approves it. Admin only: the app doesn't change."],
   recombee_eu_only: ["Recombee: Europe only", "With For You from Europe on: the EU database is the only one. Nothing is copied to the old US database or asked of it any more, so it can be deleted in Recombee's admin. Turning this off starts copying again (anything learned while it was on is only in the EU database). Check: GET /api/v1/recombee/health (eu_only: true, copying_to: null). Works for every app version."],
   lean_preload: ["Lighter preloading (iPhone)", "iPhones load the next 2 videos instead of 5, and read only about 10 seconds ahead in a video. About half the minutes Cloudflare billed in November were never watched. Android already loads 2. Needs app 2.3.43."],
   loop_cap: ["Stop after 3 loops", "A video plays 3 times, then pauses with the play button up (a tap plays 3 more). Each loop was downloaded and billed again: short clips were billed 1.46 full plays per view. Watch the For You report after turning it on. Needs app 2.3.43."],
@@ -1188,13 +1189,51 @@ const RENDER = {
     const file = el("input", { type: "file", accept: "video/mp4,video/quicktime,video/*", id: "studio-file" });
     const title = el("input", { type: "text", maxlength: 100, placeholder: "Title" });
     const caption = el("textarea", { rows: 4, maxlength: 2200, placeholder: "Caption with #hashtags" });
+    // Photo posts (studio_photos switch): 1-10 photos, a line under each, the language, up to 5,000 characters.
+    const kind = el("select", { id: "studio-kind" }, el("option", { value: "video", text: "Video" }), el("option", { value: "photo", text: "Photo post (photos and words)" }));
+    const photos = el("input", { type: "file", accept: "image/jpeg,image/png,image/heic,image/webp", multiple: true, id: "studio-photos" });
+    const lines = el("textarea", { rows: 3, placeholder: "A line under each photo: one line per photo, in order (optional)", id: "studio-lines" });
+    const lang = el("input", { type: "text", maxlength: 24, placeholder: "Written in, e.g. English, Luganda (optional)", id: "studio-lang" });
+    const videoOnly = el("label", { class: "field" }, el("span", { text: "Video" }), file);
+    const photoOnly = el("div", { style: "display: none;" },
+      el("label", { class: "field" }, el("span", { text: "Photos (1-10, the first is the cover)" }), photos),
+      el("label", { class: "field" }, el("span", { text: "Lines under the photos" }), lines),
+      el("label", { class: "field" }, el("span", { text: "Written in" }), lang));
+    kind.onchange = () => {
+      const p = kind.value === "photo";
+      videoOnly.style.display = p ? "none" : ""; photoOnly.style.display = p ? "" : "none";
+      caption.maxLength = p ? 5000 : 2200; caption.placeholder = p ? "The words of the post (up to 5,000 characters)" : "Caption with #hashtags";
+    };
     const ai = el("input", { type: "checkbox", id: "studio-ai" });
     const local = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     const when = el("input", { type: "datetime-local", value: local(new Date(Date.now() + 864e5)) });
     const progress = el("div", { class: "small muted", id: "studio-progress" });
     const save = el("button", { class: "btn", id: "studio-save", text: "Upload and send for review", onclick: async (e) => {
-      const f = file.files && file.files[0];
       if (!acct.value) return toast("Add a house account first", true);
+      if (kind.value === "photo") {
+        const list = [...(photos.files || [])];
+        if (!list.length || list.length > 10) return toast("Choose 1 to 10 photos", true);
+        if (list.some((x) => x.size > 20 * 1024 * 1024)) return toast("A photo is over 20 MB", true);
+        e.target.disabled = true;
+        try {
+          const urls = [];
+          for (let i = 0; i < list.length; i++) {
+            progress.textContent = "Uploading photo " + (i + 1) + " of " + list.length + "…";
+            const fd = new FormData(); fd.append("photo", list[i]);
+            urls.push((await apiForm("/admin/studio/photo", fd)).url);
+          }
+          const at = new Date(when.value);
+          await api("POST", "/admin/studio/drafts", { account_id: acct.value, kind: "photo", images: urls,
+            photo_lines: lines.value.split("\n").slice(0, urls.length), language: lang.value.trim() || null,
+            title: title.value.trim(), caption: caption.value, ai: ai.checked, scheduled_for: isNaN(at) ? null : at.toISOString() });
+          progress.textContent = "";
+          toast("Draft saved: waiting for approval");
+          RENDER.studio(main);
+        } catch (err) { progress.textContent = ""; toast(err.message, true); }
+        finally { e.target.disabled = false; }
+        return;
+      }
+      const f = file.files && file.files[0];
       if (!f) return toast("Choose a video file", true);
       if (f.size > 190 * 1024 * 1024) return toast("Video is over 190 MB", true);
       e.target.disabled = true;
@@ -1223,7 +1262,12 @@ const RENDER = {
     const card = (d) => el("div", { class: "card", "data-draft": d.id },
       el("div", { class: "row space" }, el("div", {}, el("div", { style: "font-weight: 700;", text: "@" + (d.account.username || "") + " · " + (d.title || "(no title)") }),
         el("div", { class: "small muted", text: (d.scheduled_for ? "for " + when_(d.scheduled_for) : "post now") + (d.ai ? " · Made with AI" : "") })),
-        el("a", { class: "btn secondary small", href: "https://watch.videodelivery.net/" + d.stream_uid, target: "_blank", rel: "noopener", text: "Watch" })),
+        d.kind === "photo" ? el("span", { class: "small muted", text: d.images.length + " photo" + (d.images.length === 1 ? "" : "s") })
+          : el("a", { class: "btn secondary small", href: "https://watch.videodelivery.net/" + d.stream_uid, target: "_blank", rel: "noopener", text: "Watch" })),
+      d.kind === "photo" ? el("div", { class: "row", style: "gap: 6px; flex-wrap: wrap; margin-top: 8px;" },
+        ...d.images.map((u, i) => el("figure", { style: "margin: 0; width: 96px;" },
+          el("img", { src: u, alt: "Photo " + (i + 1), style: "width: 96px; height: 120px; object-fit: cover; border-radius: 8px;" }),
+          el("figcaption", { class: "small muted", text: ((d.writing && d.writing.lines) || [])[i] || "" })))) : null,
       el("p", { class: "small", style: "white-space: pre-wrap;", text: d.caption || "" }),
       el("div", { class: "row" },
         el("button", { class: "btn small", text: "Approve", onclick: async (e) => {
@@ -1241,7 +1285,8 @@ const RENDER = {
         el("div", { class: "card" }, el("h3", { text: "New post" }),
           active.length ? null : el("p", { class: "small muted", text: "No house accounts yet. Add one below." }),
           el("label", { class: "field" }, el("span", { text: "Account" }), acct),
-          el("label", { class: "field" }, el("span", { text: "Video" }), file),
+          el("label", { class: "field" }, el("span", { text: "Kind" }), kind),
+          videoOnly, photoOnly,
           el("label", { class: "field" }, el("span", { text: "Title" }), title),
           el("label", { class: "field" }, el("span", { text: "Caption" }), caption),
           el("label", { class: "field" }, el("span", { text: "Goes live at" }), when),

@@ -7,7 +7,14 @@ saved as a draft for one house account. Nothing is posted until an admin
 approves it; approving creates a normal post on that account, now or at the
 chosen time (the scheduled-post machinery holds it until then). Rejected
 drafts stay in the list with the reason. Drafts made with AI (voice or
-visuals) carry ai_generated, which the post keeps."""
+visuals) carry ai_generated, which the post keeps.
+
+Photo posts ("studio_photos" switch, off): the same flow for a post of 1-10
+photos with words (up to 5,000 characters), a line under each photo and the
+language it's written in, like Posts in the app. Each photo is uploaded from
+the admin page to Wano's storage, cleaned on the way (no GPS or camera data,
+HEIC as JPEG, huge photos made smaller: app/services/photo_clean.py) and gets
+its small copies; nothing goes live until an admin approves the draft."""
 
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -16,6 +23,46 @@ from bson import ObjectId
 from fastapi import HTTPException, status
 
 STATES = ("pending", "approved", "rejected")
+KINDS = ("video", "photo")
+PHOTO_SWITCH = "studio_photos"
+MAX_PHOTOS = 10
+PHOTO_MAX_BYTES = 20 * 1024 * 1024
+
+
+async def photos_on(db) -> bool:
+    from app.services import creator_push
+    return await creator_push.on(db, PHOTO_SWITCH)
+
+
+def _our_photo(url) -> bool:
+    """A picture in Wano's own storage (the only kind a Studio photo post may use)."""
+    from app.services import small_images
+    return isinstance(url, str) and url.startswith("https://") and small_images.source_key(url) is not None
+
+
+async def upload_photo(db, path: str, filename: str) -> str:
+    """Store one Studio photo (cleaned first) and return its CDN address."""
+    import asyncio
+    import os
+    from app.services import photo_clean
+    from app.services.upload_DO import upload_path_to_spaces, is_image_file
+    if not await photos_on(db):
+        raise HTTPException(status_code=404, detail="Studio photo posts are off (Feature switches)")
+    if not is_image_file(filename or ""):
+        raise HTTPException(status_code=415, detail="That isn't a photo (JPEG, PNG, HEIC or WebP)")
+    cleaned = await asyncio.to_thread(photo_clean.clean, path)
+    store, name = (cleaned, photo_clean.jpg_name(filename)) if cleaned else (path, filename)
+    try:
+        ok, url, _key = await upload_path_to_spaces(store, name, isImage=True)
+    finally:
+        if cleaned:
+            try:
+                os.remove(cleaned)
+            except OSError:
+                pass
+    if not ok or not _our_photo(url):
+        raise HTTPException(status_code=502, detail="Couldn't store the photo, try again")
+    return url
 
 
 async def house_accounts(db) -> list:
@@ -43,14 +90,20 @@ def _clean(s, n: int) -> str:
     return " ".join(str(s or "").split())[:n] if not isinstance(s, (dict, list)) else ""
 
 
-async def create_draft(db, admin: str, account_id: str, stream_uid: str, title: str, caption: str,
-                       ai: bool, scheduled_for: Optional[datetime]) -> dict:
+async def create_draft(db, admin: str, account_id: str, stream_uid: Optional[str], title: str, caption: str,
+                       ai: bool, scheduled_for: Optional[datetime], *, kind: str = "video",
+                       images: Optional[list] = None, lines: Optional[list] = None,
+                       language: Optional[str] = None) -> dict:
     import re
     if not ObjectId.is_valid(account_id):
         raise HTTPException(status_code=404, detail="Pick a house account")
     acct = await db.users.find_one({"_id": ObjectId(account_id), "house_account": True, "is_active": True}, {"_id": 1})
     if not acct:
         raise HTTPException(status_code=404, detail="That isn't an active house account")
+    if kind == "photo":
+        return await _photo_draft(db, admin, acct["_id"], title, caption, ai, scheduled_for, images, lines, language)
+    if kind != "video":
+        raise HTTPException(status_code=422, detail="A Studio post is a video or a photo post")
     if not isinstance(stream_uid, str) or not re.fullmatch(r"[a-f0-9]{32}", stream_uid):
         raise HTTPException(status_code=422, detail="Upload the video first")
     if not _clean(title, 100) and not _clean(caption, 2200):
@@ -58,6 +111,37 @@ async def create_draft(db, admin: str, account_id: str, stream_uid: str, title: 
     doc = {"account_id": acct["_id"], "stream_uid": stream_uid,
            "file_url": f"https://videodelivery.net/{stream_uid}/manifest/video.m3u8",
            "title": _clean(title, 100), "caption": str(caption or "")[:2200] if isinstance(caption, str) else "",
+           "ai": bool(ai), "scheduled_for": _naive(scheduled_for), "state": "pending",
+           "created_at": datetime.utcnow(), "created_by": ObjectId(admin)}
+    r = await db.studio_drafts.insert_one(doc)
+    return {"id": str(r.inserted_id)}
+
+
+async def _photo_draft(db, admin, account_id, title, caption, ai, scheduled_for, images, lines, language) -> dict:
+    from app.services import post_writing as pw
+    if not await photos_on(db):
+        raise HTTPException(status_code=404, detail="Studio photo posts are off (Feature switches)")
+    images = images if isinstance(images, list) else []
+    if not 1 <= len(images) <= MAX_PHOTOS:
+        raise HTTPException(status_code=422, detail=f"Add 1 to {MAX_PHOTOS} photos")
+    if len(set(images)) != len(images) or not all(_our_photo(u) for u in images):
+        raise HTTPException(status_code=422, detail="Upload the photos here first")
+    text = caption.strip() if isinstance(caption, str) else ""
+    if len(text) > pw.TEXT_MAX:
+        raise HTTPException(status_code=422, detail=f"A post can have up to {pw.TEXT_MAX:,} characters")
+    if not _clean(title, 100) and not text:
+        raise HTTPException(status_code=422, detail="Add a title or some words")
+    writing: dict = {}
+    clean_lines = pw._check_lines([x if isinstance(x, str) else "" for x in (lines or [])][:MAX_PHOTOS + 1], len(images))
+    if clean_lines:
+        writing["lines"] = clean_lines
+    if language:
+        lang = pw._clean(language)
+        if not pw._LANGUAGE.match(lang):
+            raise HTTPException(status_code=422, detail="That language name isn't valid")
+        writing["language"] = lang[:pw.LANGUAGE_MAX]
+    doc = {"kind": "photo", "account_id": account_id, "stream_uid": None, "file_url": None,
+           "images": images, "writing": writing or None, "title": _clean(title, 100), "caption": text,
            "ai": bool(ai), "scheduled_for": _naive(scheduled_for), "state": "pending",
            "created_at": datetime.utcnow(), "created_by": ObjectId(admin)}
     r = await db.studio_drafts.insert_one(doc)
@@ -76,7 +160,8 @@ async def drafts(db, state: Optional[str]) -> list:
     names = {u["_id"]: u.get("username") async for u in db.users.find(
         {"_id": {"$in": list({r["account_id"] for r in rows})}}, {"username": 1})}
     return [{"id": str(r["_id"]), "account": {"id": str(r["account_id"]), "username": names.get(r["account_id"])},
-             "stream_uid": r["stream_uid"], "title": r.get("title"), "caption": r.get("caption"), "ai": r.get("ai"),
+             "kind": r.get("kind") or "video", "images": r.get("images") or [], "writing": r.get("writing"),
+             "stream_uid": r.get("stream_uid"), "title": r.get("title"), "caption": r.get("caption"), "ai": r.get("ai"),
              "scheduled_for": r.get("scheduled_for"), "state": r["state"], "created_at": r.get("created_at"),
              "post_id": str(r["post_id"]) if r.get("post_id") else None, "note": r.get("note")} for r in rows]
 
@@ -97,10 +182,20 @@ async def approve(db, admin: str, draft_id: str, when: Optional[datetime]) -> di
         now = datetime.utcnow()
         at = _naive(when) or d.get("scheduled_for")
         scheduled = at if isinstance(at, datetime) and at > now + timedelta(minutes=2) else None
-        vid = await create_video_post(str(d["account_id"]), remote_url=d["file_url"], remote_url_cf=d["file_url"],
-                                      title=d.get("title") or None, description=d.get("caption") or "",
-                                      is_ready_to_stream=False, scheduled_at=scheduled,
-                                      scheduled_timezone="UTC" if scheduled else None)
+        if d.get("kind") == "photo":
+            from app.services import post_writing as pw
+            extra = {"writing": d["writing"]} if d.get("writing") else {}
+            if pw.political(d.get("caption") or "", d.get("title") or ""):
+                extra["political"] = True
+            vid = await create_video_post(str(d["account_id"]), media_type="photo", images=list(d["images"]),
+                                          title=d.get("title") or None, description=d.get("caption") or "",
+                                          scheduled_at=scheduled, scheduled_timezone="UTC" if scheduled else None,
+                                          extra=extra or None)
+        else:
+            vid = await create_video_post(str(d["account_id"]), remote_url=d["file_url"], remote_url_cf=d["file_url"],
+                                          title=d.get("title") or None, description=d.get("caption") or "",
+                                          is_ready_to_stream=False, scheduled_at=scheduled,
+                                          scheduled_timezone="UTC" if scheduled else None)
         sets = {"studio_draft": d["_id"]}
         if d.get("ai"):
             sets["ai_generated"] = True
@@ -110,7 +205,8 @@ async def approve(db, admin: str, draft_id: str, when: Optional[datetime]) -> di
     except Exception:
         await db.studio_drafts.update_one({"_id": d["_id"], "state": "approving"}, {"$set": {"state": "pending"}})
         raise
-    await _mark_ready_if_processed(d["stream_uid"])
+    if d.get("kind") != "photo":
+        await _mark_ready_if_processed(d["stream_uid"])
     return {"post_id": str(vid), "scheduled_for": scheduled}
 
 

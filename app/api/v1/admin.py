@@ -325,7 +325,11 @@ class UploadUrlIn(BaseModel):
 class DraftIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     account_id: str
-    stream_uid: str
+    kind: str = "video"
+    stream_uid: Optional[str] = None
+    images: Optional[List[str]] = None
+    photo_lines: Optional[List[str]] = None
+    language: Optional[str] = None
     title: str = ""
     caption: str = ""
     ai: StrictBool = False
@@ -368,6 +372,33 @@ async def studio_upload_url(body: UploadUrlIn, admin: str = Depends(require_admi
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Couldn't get an upload link from Cloudflare, try again")
 
 
+@router.post("/studio/photo")
+async def studio_photo(photo: UploadFile = File(...), admin: str = Depends(require_admin)):
+    """One photo for a Studio photo post (studio_photos switch): cleaned and stored."""
+    import os
+    import tempfile
+    from app.services import studio
+    db = get_database()
+    fd, path = tempfile.mkstemp()
+    size = 0
+    try:
+        with os.fdopen(fd, "wb") as f:
+            while chunk := await photo.read(1024 * 1024):
+                size += len(chunk)
+                if size > studio.PHOTO_MAX_BYTES:
+                    raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "A photo can be up to 20 MB")
+                f.write(chunk)
+        url = await studio.upload_photo(db, path, (photo.filename or "photo.jpg")[:100])
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        await photo.close()
+    await admin_log.record(db, admin, "studio_photo", {"url": url})
+    return {"url": url}
+
+
 @router.get("/studio/drafts")
 async def studio_drafts(state: Optional[str] = Query(None, max_length=20), admin: str = Depends(require_admin)):
     from app.services import studio
@@ -379,7 +410,8 @@ async def studio_new_draft(body: DraftIn, admin: str = Depends(require_admin)):
     from app.services import studio
     db = get_database()
     out = await studio.create_draft(db, admin, body.account_id, body.stream_uid, body.title, body.caption,
-                                    body.ai, body.scheduled_for)
+                                    body.ai, body.scheduled_for, kind=body.kind, images=body.images,
+                                    lines=body.photo_lines, language=body.language)
     await admin_log.record(db, admin, "studio_draft", {"draft": out["id"]})
     return out
 
