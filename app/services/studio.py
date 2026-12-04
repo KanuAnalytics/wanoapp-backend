@@ -72,6 +72,22 @@ async def house_accounts(db) -> list:
              "profile_picture": u.get("profile_picture"), "active": u.get("is_active") is True} for u in rows]
 
 
+async def rename_house(db, account_id: str, display_name: str) -> dict:
+    """The shown name of a house account (e.g. "Africa News Now"); studio_photos switch."""
+    if not await photos_on(db):
+        raise HTTPException(status_code=404, detail="Studio photo posts are off (Feature switches)")
+    name = _clean(display_name, 50)
+    if len(name) < 2:
+        raise HTTPException(status_code=422, detail="Give the account a name")
+    if not ObjectId.is_valid(account_id):
+        raise HTTPException(status_code=404, detail="Not found")
+    r = await db.users.update_one({"_id": ObjectId(account_id), "house_account": True},
+                                  {"$set": {"display_name": name}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="That isn't a house account")
+    return {"id": account_id, "display_name": name}
+
+
 async def set_house(db, creator_text: str, on: bool, *, admin_id: str) -> dict:
     from app.api.v1.admin import _find_creator
     u = await _find_creator(db, creator_text)

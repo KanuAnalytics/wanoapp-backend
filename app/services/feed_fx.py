@@ -103,8 +103,15 @@ async def summary(db, video_id: str, me: Optional[str]) -> dict:
     # Where the post is from: the creator's Home Ground city (adults only),
     # with how many people from that city reacted. Same for everyone.
     creator = await db.users.find_one({"_id": v.get("creator_id")},
-                                      {"home_ground": 1, "date_of_birth": 1, "localization": 1}) \
+                                      {"home_ground": 1, "date_of_birth": 1, "localization": 1, "house_account": 1}) \
         if v.get("creator_id") else None
+    # A Wano house account (@ANN, @Diasporastories...) posts about many places:
+    # its profile's country isn't where the post is from (a Uganda story showed
+    # "Kenya"), so no "where it's from" line for them (studio_photos switch).
+    if creator and creator.get("house_account") is True:
+        from app.services import studio
+        if await studio.photos_on(db):
+            creator = None
     cc = hg.city_of(creator or {})
     if cc and not hg.is_minor(creator):
         out["creator_city"] = {"id": cc, "name": hg.CITY[cc]["name"], "count": _city_count(v, cc)}

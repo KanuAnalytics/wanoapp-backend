@@ -147,3 +147,36 @@ async def test_SP6_video_drafts_unchanged(client, db, stored, monkeypatch):
     r = await client.post(f"{S}/drafts/{r.json()['id']}/approve", json={}, headers=ah)
     v = await db.videos.find_one({"_id": ObjectId(r.json()["post_id"])})
     assert v["media_type"] == "video" and v["remoteUrl_CF"].startswith("https://videodelivery.net/")
+
+
+async def test_SP7_house_account_posts_show_no_home_country(client, db, stored):
+    from tests.pressure.conftest import make_video
+    await db.config.insert_one({"features": {"feed_fx": True, "reaction_country": True, "studio_photos": True}})
+    house, _ = await make_user(db, username="ANN2", localization={"country": "ke"})
+    await db.users.update_one({"_id": ObjectId(house)}, {"$set": {"house_account": True}})
+    person, _ = await make_user(db, localization={"country": "ke"})
+    hv, pv = await make_video(db, house), await make_video(db, person)
+    _, fh = await make_user(db)
+    h = (await client.get(f"/api/v1/videos/{hv}/reactions", headers=fh)).json()
+    p = (await client.get(f"/api/v1/videos/{pv}/reactions", headers=fh)).json()
+    assert not h.get("creator_country") and not h.get("creator_city")
+    assert p["creator_country"]["name"] == "Kenya"
+    await db.config.update_one({}, {"$set": {"features.studio_photos": False}})
+    from app.services import features
+    if hasattr(features, "clear_cache"):
+        features.clear_cache()
+    h = (await client.get(f"/api/v1/videos/{hv}/reactions", headers=fh)).json()
+    assert h["creator_country"]["name"] == "Kenya"          # switch off: as before
+
+
+async def test_SP8_rename_only_house_accounts(client, db, stored):
+    await _on(db, studio_photos=True)
+    ah, acct = await _setup(client, db)
+    r = await client.post(f"{S}/accounts/{acct}/name", json={"display_name": "  Africa News   Now "}, headers=ah)
+    assert r.status_code == 200 and r.json()["display_name"] == "Africa News Now"
+    assert (await db.users.find_one({"_id": ObjectId(acct)}))["display_name"] == "Africa News Now"
+    other, _ = await make_user(db, username="someone")
+    assert (await client.post(f"{S}/accounts/{other}/name", json={"display_name": "Hacked"}, headers=ah)).status_code == 404
+    assert (await client.post(f"{S}/accounts/{acct}/name", json={"display_name": " "}, headers=ah)).status_code == 422
+    _, uh = await make_user(db)
+    assert (await client.post(f"{S}/accounts/{acct}/name", json={"display_name": "X Y"}, headers=uh)).status_code == 403

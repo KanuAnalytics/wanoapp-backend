@@ -361,6 +361,20 @@ async def studio_set_account(body: HouseIn, admin: str = Depends(require_admin))
     return out
 
 
+class HouseNameIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    display_name: str
+
+
+@router.post("/studio/accounts/{account_id}/name")
+async def studio_rename_account(account_id: str, body: HouseNameIn, admin: str = Depends(require_admin)):
+    from app.services import studio
+    db = get_database()
+    out = await studio.rename_house(db, account_id, body.display_name[:200])
+    await admin_log.record(db, admin, "house_account_renamed", {"user": account_id, "name": out["display_name"]})
+    return out
+
+
 @router.post("/studio/upload-url")
 async def studio_upload_url(body: UploadUrlIn, admin: str = Depends(require_admin)):
     import asyncio

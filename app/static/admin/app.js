@@ -1294,6 +1294,15 @@ const RENDER = {
           save, progress,
           el("h3", { text: "House accounts", style: "margin-top: 24px;" }),
           el("div", { class: "small", text: accts.items.map((a) => "@" + a.username).join(", ") || "None" }),
+          // studio_photos: fix how a house account's name shows (e.g. "Africa News Now").
+          ...accts.items.map((a) => {
+            const nm = el("input", { type: "text", maxlength: 50, value: a.display_name || "", "aria-label": "Name shown for @" + a.username });
+            return el("div", { class: "row", style: "gap: 8px; margin-top: 6px; align-items: center;" },
+              el("span", { class: "small", style: "min-width: 120px;", text: "@" + a.username }), nm,
+              el("button", { class: "btn secondary small", text: "Save name", onclick: async (e) => {
+                if (await act(e.target, () => api("POST", `/admin/studio/accounts/${a.id}/name`, { display_name: nm.value }), "Name saved")) RENDER.studio(main);
+              }}));
+          }),
           el("div", { class: "row", style: "gap: 8px; margin-top: 8px;" }, who, addAcct)),
         el("div", {}, el("h3", { text: `Waiting for approval (${pend.items.length})` }),
           ...(pend.items.length ? pend.items.map(card) : [el("div", { class: "empty", text: "Nothing waiting." })]),
