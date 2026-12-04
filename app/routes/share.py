@@ -73,6 +73,11 @@ _OPEN = {"on": False}
 # opens (app/services/wa_growth.py), and a link sent with the WhatsApp button
 # (?s=wa) says so in the store links, so installs can be told apart.
 _WA = {"on": False}
+# share_photo_small switch: photo posts' pages show the small copies
+# (app/services/small_images.py) once they exist, and their link preview is
+# /og/<id>.jpg: a ~720px JPEG with no camera data, which WhatsApp always shows
+# (it skips big pictures, and can't show iPhone HEIC ones).
+_SMALLPHOTO = {"on": False}
 
 
 def _server_base() -> str:
@@ -92,8 +97,9 @@ async def _refresh_brand() -> bool:
             _PLAY["on"] = await creator_push.on(get_database(), "share_play")
             _OPEN["on"] = await creator_push.on(get_database(), "open_after_install")
             _WA["on"] = await creator_push.on(get_database(), "wa_share")
+            _SMALLPHOTO["on"] = await creator_push.on(get_database(), "share_photo_small")
         except Exception:
-            _BRAND["on"] = _PLAY["on"] = _OPEN["on"] = _WA["on"] = False
+            _BRAND["on"] = _PLAY["on"] = _OPEN["on"] = _WA["on"] = _SMALLPHOTO["on"] = False
         _BRAND["at"] = time.monotonic()
     return _BRAND["on"]
 
@@ -228,7 +234,31 @@ def _young(creator: Optional[dict]) -> bool:
     return bool(creator) and is_minor(creator)
 
 
-def _meta(video: dict, creator: dict) -> dict:
+async def _small_photos(db, video: dict) -> dict:
+    """Original -> its 1080 px small copy, for this photo post's pictures whose
+    copies are made (share_photo_small switch); empty when off or for videos."""
+    if not _SMALLPHOTO["on"] or not _is_photo(video):
+        return {}
+    from app.services import small_images
+    urls = [u for u in (video.get("images") or []) if isinstance(u, str)][:10]
+    keys = {small_images.source_key(u): u for u in urls}
+    keys.pop(None, None)
+    if not keys:
+        return {}
+    try:
+        done = {d["_id"] async for d in db.image_variants.find(
+            {"_id": {"$in": list(keys)}, "state": "done"}, {"_id": 1})}
+    except Exception:                                 # noqa: BLE001 — originals, as before
+        return {}
+    out = {}
+    for k in done:
+        small = small_images.variant_url(keys[k], 1080)
+        if small:
+            out[keys[k]] = small
+    return out
+
+
+def _meta(video: dict, creator: dict, small: Optional[dict] = None) -> dict:
     from app.services.public_site import public_handle, handle_url
 
     vid = str(video["_id"])
@@ -242,7 +272,8 @@ def _meta(video: dict, creator: dict) -> dict:
     description = _clean(desc_src, _DESC_MAX) or f"Watch {name} on Wano"
     host, uid = _stream(video)
     photo = _is_photo(video)
-    images = [u for u in (_safe_https(x) for x in (video.get("images") or [])) if u][:10]
+    small = small or {}
+    images = [u for u in (_safe_https(small.get(x, x)) for x in (video.get("images") or [])) if u][:10]
     thumb = _safe_https((video.get("urls") or {}).get("thumbnail"))
     if photo:
         thumb = images[0] if images else thumb
@@ -250,6 +281,8 @@ def _meta(video: dict, creator: dict) -> dict:
         thumb = _stream_thumbnail(host, uid)
     # The picture link previews show: with a play button when share_play is on.
     preview = f"{_server_base()}/og/{vid}.jpg" if (_PLAY["on"] and not photo and thumb) else thumb
+    if photo and _SMALLPHOTO["on"] and thumb:
+        preview = f"{_server_base()}/og/{vid}.jpg"
     handle = public_handle(creator.get("username"))
     return {
         "id": vid, "title": title, "description": description, "creator": name,
@@ -444,7 +477,7 @@ async def watch_page(video_id: str, request: Request):
                             url=share_url(str(video["_id"])), path=f"v/{video['_id']}",
                             heading="Open this post in Wano", sub="Watch it on the Wano app.",
                             cache="private, max-age=60")
-    m = _meta(video, creator)
+    m = _meta(video, creator, await _small_photos(db, video))
 
     if m["photo"]:
         lines = m["lines"]
@@ -515,17 +548,21 @@ async def watch_page(video_id: str, request: Request):
 
 @router.api_route("/og/{video_id}.jpg", methods=["GET", "HEAD"], include_in_schema=False)
 async def preview_picture(video_id: str):
-    """A video's link-preview picture with a play button (share_play switch)."""
+    """A video's link-preview picture with a play button (share_play switch), or a
+    photo post's small JPEG preview (share_photo_small switch)."""
     from app.services import og_image
     await _refresh_brand()
     db = get_database()
     video, creator = await _shareable(db, video_id)
-    if not video or _is_photo(video) or _young(creator) or not _PLAY["on"]:
+    if not video or _young(creator):
         return Response(status_code=404)
-    m = _meta(video, creator)
+    photo = _is_photo(video)
+    if (photo and not _SMALLPHOTO["on"]) or (not photo and not _PLAY["on"]):
+        return Response(status_code=404)
+    m = _meta(video, creator, await _small_photos(db, video))
     if not m["thumbnail"]:
         return Response(status_code=404)
-    data = await og_image.picture(f'{m["id"]}:{m["thumbnail"]}', m["thumbnail"])
+    data = await og_image.picture(f'{m["id"]}:{m["thumbnail"]}', m["thumbnail"], play=not photo)
     if not data:
         return RedirectResponse(m["thumbnail"], status_code=302)
     return Response(data, media_type="image/jpeg",

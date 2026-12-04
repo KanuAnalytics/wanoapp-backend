@@ -1,4 +1,5 @@
-"""Link-preview pictures with a play button ("share_play" switch).
+"""Link-preview pictures with a play button ("share_play" switch), and plain
+small JPEG previews of photo posts ("share_photo_small" switch).
 
 WhatsApp, iMessage, Facebook and X show a shared post's og:image. TikTok,
 Instagram and YouTube previews carry a ▶ so people see it's a video; ours were
@@ -35,13 +36,23 @@ def allowed(url: Optional[str]) -> bool:
         host == "videodelivery.net" or any(host.endswith(s) for s in _ALLOWED if s.startswith(".")))
 
 
-def draw(data: bytes) -> bytes:
-    """The picture, at most MAX_SIDE on its longer side, with a play button."""
-    from PIL import Image, ImageDraw
+def draw(data: bytes, play: bool = True) -> bytes:
+    """The picture, upright, at most MAX_SIDE on its longer side, as a JPEG with
+    no camera data; with a play button unless play is False."""
+    from PIL import Image, ImageDraw, ImageOps
+    try:
+        import pillow_heif
+        pillow_heif.register_heif_opener()
+    except Exception:                                 # noqa: BLE001
+        pass
     img = Image.open(io.BytesIO(data))
     img.draft("RGB", (MAX_SIDE, MAX_SIDE))
-    img = img.convert("RGB")
+    img = ImageOps.exif_transpose(img).convert("RGB")
     img.thumbnail((MAX_SIDE, MAX_SIDE))
+    if not play:
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=82, optimize=True, progressive=True)
+        return buf.getvalue()
     w, h = img.size
     r = max(18, int(min(w, h) * 0.14))
     cx, cy = w // 2, h // 2
@@ -75,7 +86,7 @@ async def _fetch(url: str) -> Optional[bytes]:
         return None
 
 
-async def picture(key: str, thumb_url: str) -> Optional[bytes]:
+async def picture(key: str, thumb_url: str, play: bool = True) -> Optional[bytes]:
     """The play-button picture for this post, or None (then the plain thumbnail is used)."""
     if key in _cache:
         _cache.move_to_end(key)
@@ -87,7 +98,7 @@ async def picture(key: str, thumb_url: str) -> Optional[bytes]:
         return None
     try:
         import asyncio
-        out = await asyncio.to_thread(draw, data)
+        out = await asyncio.to_thread(draw, data, play)
     except Exception:
         logger.warning("preview picture could not be drawn", exc_info=True)
         return None
