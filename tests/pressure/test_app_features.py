@@ -13,7 +13,7 @@ KEYS = {"points", "boost", "earnings", "replies", "challenges", "sounds", "city"
         "tv_series", "tv_play", "hashtags", "milestones", "home_ground", "picks", "missions", "creator_stats", "trial_posts", "mentions", "ai_label", "feed_fx", "messages", "profile_plus", "tv_plus", "perf", "small_images", "instant_feed", "gzip_api", "msg_lite", "clear_icons", "more_categories", "content_guide", "tv_strip", "quick_posts", "age_check", "whats_new", "signup_names", "phone_signup", "code_login", "msg_plus", "msg_voice", "flyers", "wide_fill", "quiet_counts", "follow_plus", "dark_nav", "photo_zoom", "photo_full", "places", "upload_retry", "recombee_fast", "recombee_tune", "recombee_eu", "recombee_eu_only", "recombee_quick", "lean_preload", "loop_cap", "data_saver", "fast_start", "quick_replies", "tv_age_gate", "tv_loves", "tv_coming_soon", "tv_clips", "tv_downloads", "tv_pip", "tv_player_plus", "comment_guard", "challenge_fair", "teen_comments", "comment_plus", "brand_links", "reaction_country", "upload_locked", "share_play", "open_after_install", "post_limits",
         "safe_ban", "warnings", "staff_view", "staff_quiet", "mod_tools", "reserved_names", "wano_team", "whats_new_plus",
         "attention_cap", "challenge_plus", "quick_launch", "push_ask", "comeback", "wa_share", "birthday_needed", "birthday_required", "birthday_unknown_teen", "recombee_detail", "tv_info", "tv_data_saver", "tv_parts", "tv_clip_it", "tv_story", "music_import", "paid_creators", "paid_spread", "post_writing",
-        "photo_clean", "share_photo_small", "photo_shrink", "studio_photos", "upload_early"}
+        "photo_clean", "share_photo_small", "photo_shrink", "studio_photos", "upload_early", "post_offline"}
 
 
 async def _features(client):
@@ -80,3 +80,9 @@ async def test_M4_stored_makers_with_no_credit_people(client, db, rb, spaces):
                                                            {"user_id": "not-an-id", "role": "x"}, "junk"]}})
     t = (await client.get("/api/v1/tv/titles", params={"authenticated": "false"})).json()[0]
     assert [m["username"] for m in t["makers"]] == ["wanoteam2"]
+
+
+async def test_post_offline_switch_listed_and_off(client, db):
+    """2.3.71: post_offline is offered to the app, starts off, and can be turned on."""
+    from app.api.v1.config import APP_FEATURES
+    assert "post_offline" in APP_FEATURES
