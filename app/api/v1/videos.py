@@ -1101,10 +1101,12 @@ async def like_video(
         {"$addToSet": {"liked_videos": video_oid}}
     )
     if result.modified_count != 1:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Video already liked"
-        )
+        # Already liked (the app's saved feed can be older than the like): say
+        # so without an error, so the app keeps the heart red instead of
+        # flipping it back. Nothing is counted twice.
+        buffered = await metrics_buffer.get_buffered_counts(video_id)
+        return {"message": "Video already liked", "already_liked": True,
+                "current_likes": buffered["likes"]}
 
     user = await db.users.find_one(
         {"_id": ObjectId(current_user)}, {"display_name": 1, "username": 1}
