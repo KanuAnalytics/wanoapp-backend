@@ -81,7 +81,9 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 # Dec 2026, server only (every app version)
                 "photo_clean", "share_photo_small",
                 # Dec 2026, app 2.3.67
-                "photo_shrink", "studio_photos")
+                "photo_shrink", "studio_photos",
+                # Dec 2026, app 2.3.70
+                "upload_early")
 
 
 @router.get("/features")
