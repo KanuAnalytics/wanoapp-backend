@@ -287,9 +287,18 @@ async def post_video(
 ):
     try: 
         """Endpoint to handle video posting logic"""
+        is_photo_post = input.media_type == "photo"
+        # A retry of a post already made (reply lost on a weak signal): the
+        # post they have, not a second one. Before the limits: a retry isn't a new post.
+        from app.services import post_dedupe
+        already = await post_dedupe.existing(
+            get_database(), current_user,
+            stream_uid=None if is_photo_post else post_stream_uid(input.remoteUrl_CF, input.remoteUrl),
+            images=input.images if is_photo_post else None)
+        if already:
+            return {"message": "Already posted", "video_id": already, "already_posted": True}
         from app.services import post_limits
         await post_limits.check(get_database(), current_user)
-        is_photo_post = input.media_type == "photo"
 
         if is_photo_post:
             if not input.images:
