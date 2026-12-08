@@ -74,6 +74,19 @@ async def rules(db) -> dict:
     return out
 
 
+async def app_rules(db) -> dict:
+    """The rules as phones get them. With the "Ad placement from Admin" switch
+    (flyer_priority) on, they carry admin_limits: app 2.3.73+ then follows
+    these numbers within its own safety limits (at least 1 post before the
+    first, 2 between any two, at most 5 a session) instead of its older,
+    tighter ones. Switch off: phones behave exactly as before."""
+    from app.services import features
+    out = await rules(db)
+    if (await features.current(db)).get("flyer_priority"):
+        out["admin_limits"] = True
+    return out
+
+
 async def set_rules(db, changes: dict) -> dict:
     clean = {}
     for k, v in (changes or {}).items():
@@ -113,7 +126,7 @@ async def config(db, viewer: Optional[str], today: Optional[date] = None) -> dic
             break
     creators = [str(u["_id"]) async for u in db.users.find({"house_account": True, "is_active": {"$ne": False}},
                                                            {"_id": 1}).limit(50)]
-    return {"titles": titles, "creators": creators, "rules": await rules(db)}
+    return {"titles": titles, "creators": creators, "rules": await app_rules(db)}
 
 
 async def record(db, who: str, title_id: str, kind: str, now: Optional[datetime] = None) -> bool:

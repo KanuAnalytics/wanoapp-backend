@@ -737,6 +737,8 @@ class FlyerIn(BaseModel):
     active: StrictBool = True
     testers: list[str] = Field(default_factory=list, max_length=20)
     testers_only: StrictBool = False
+    priority: StrictBool = False
+    slots: list[StrictInt] = Field(default_factory=list, max_length=10)
     circle: Optional["CircleIn"] = None
 
 

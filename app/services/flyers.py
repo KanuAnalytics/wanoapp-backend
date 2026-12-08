@@ -207,7 +207,26 @@ async def validate(db, body: dict) -> dict:
             "image": image, "image_small": _https(body.get("image_small")), "button": kind, "button_value": value,
             "starts_at": starts, "ends_at": ends, "daily_cap": cap, "active": body.get("active") is not False,
             "testers": names, "tester_ids": tester_ids, "testers_only": body.get("testers_only") is True,
-            "circle": circle}
+            "circle": circle, "priority": body.get("priority") is True, "slots": _slots(body.get("slots"))}
+
+
+MAX_SLOTS = 5
+SLOT_MAX_POST = 30
+
+
+def _slots(value) -> list:
+    """Reserved posts for a paid campaign: up to 5 positions in a session
+    (1 = the first post), at least 2 apart so two never come close together."""
+    if value in (None, []):
+        return []
+    if not isinstance(value, list) or len(value) > MAX_SLOTS:
+        raise HTTPException(status_code=422, detail=f"Reserved posts: up to {MAX_SLOTS} numbers")
+    if any(isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= SLOT_MAX_POST for v in value):
+        raise HTTPException(status_code=422, detail=f"Reserved posts are numbers from 1 to {SLOT_MAX_POST}")
+    out = sorted(set(value))
+    if any(b - a < 2 for a, b in zip(out, out[1:])):
+        raise HTTPException(status_code=422, detail="Reserved posts must be at least 2 apart, e.g. 1, 3, 8")
+    return out
 
 
 async def create(db, admin: str, body: dict) -> dict:
@@ -244,7 +263,8 @@ def _admin_out(d: dict) -> dict:
             "motion": d.get("motion"), "image_small": d.get("image_small"), "button": d.get("button"), "button_value": d.get("button_value"),
             "starts_at": d.get("starts_at"), "ends_at": d.get("ends_at"), "daily_cap": d.get("daily_cap"),
             "active": d.get("active") is True, "testers": d.get("testers") or [],
-            "testers_only": d.get("testers_only") is True, "circle": _circle_out(d.get("circle"))}
+            "testers_only": d.get("testers_only") is True, "circle": _circle_out(d.get("circle")),
+            "priority": d.get("priority") is True, "slots": d.get("slots") or []}
 
 
 def _circle_out(c) -> Optional[dict]:
@@ -439,7 +459,7 @@ def viewer_out_base(f: dict) -> dict:
 async def for_viewer(db, viewer_id: Optional[str], now: Optional[datetime] = None, clip_topic: Optional[str] = None) -> dict:
     from app.services import home_ground as hg, tv_strip
     now = now or _now()
-    rules = await tv_strip.rules(db)
+    rules = await tv_strip.app_rules(db)
     viewer = {}
     if viewer_id is not None:
         if not ObjectId.is_valid(viewer_id):
@@ -454,9 +474,16 @@ async def for_viewer(db, viewer_id: Optional[str], now: Optional[datetime] = Non
     random.shuffle(picks)
     picks.sort(key=lambda f: not is_tester(f, viewer))      # a tester's flyers first
     out = []
+    from app.services import features
+    paid_first = bool((await features.current(db)).get("flyer_priority"))
     for f in picks:
         if is_tester(f, viewer) or await _under_cap(db, f, now):
-            out.append(viewer_out(f, test=is_tester(f, viewer)))
+            o = viewer_out(f, test=is_tester(f, viewer))
+            if paid_first and f.get("priority") is True:
+                o["priority"] = True      # app 2.3.73: ahead of Wano TV
+                if f.get("slots"):
+                    o["slots"] = list(f["slots"])   # and the slot on these posts of a session
+            out.append(o)
         if len(out) >= MAX_PER_VIEWER:
             break
     return {"flyers": out, "rules": rules}

@@ -230,6 +230,7 @@ const FEATURES = {
   photo_shrink: ["Photos: smaller uploads (app)", "App 2.3.67+: photos are made into a 1080 x 1350 JPEG on the phone before they're uploaded, instead of sending the phone's original (1 in 5 recent photos was over 2 MB). Faster and cheaper to post on mobile data, and fewer failed uploads on a weak signal. If the phone can't shrink a photo, the original is sent as before. Older apps ignore this."],
   studio_photos: ["Studio: photo posts", "Admin > Studio can make photo posts for house accounts, as well as videos: 1-10 photos, words up to 5,000 characters, a line under each photo and the language, like Posts in the app. Photos are cleaned as they're uploaded (no GPS or camera data). Nothing goes live until an admin approves it. Admin only: the app doesn't change."],
   upload_early: ["Faster posting (app)", "App 2.3.70+: a video starts compressing as soon as the post screen opens, while the person writes, so tapping Post goes straight to the upload. On mobile data the video is sent in 720p at 2.5 Mbps (instead of 1080p at 5 Mbps) in 5 MB pieces (instead of 16 MB), so a dropped signal loses less, and the post screen shows about how many MB it will use. On Wi-Fi: full quality as before. Check Speed > 'Tap Post → can leave the screen' and Failed uploads > Posting attempts. Older apps ignore this."],
+  flyer_priority: ["Ad placement from Admin (app)", "App 2.3.73+: phones follow the Wano TV strip page's numbers (posts before the first, posts between two, a session's maximum, seconds shown) within the app's safety limits: at least 1 post before the first, 2 between any two, at most 5 a session. A flyer ticked 'Paid campaign' goes ahead of Wano TV, and gets the slot on its reserved posts. Still applies: 3 pop-ups a day per person, and someone who closes them 3 times in a week stops seeing them. Off: phones keep their own tighter limits (after 3 posts, 4 apart, at most 3) and paid flyers take turns with Wano TV like any other. Older apps ignore this."],
   post_offline: ["Post offline, send later (app)", "App 2.3.71+: with no signal when someone taps Post, the post is kept on the phone and sends itself when the connection is back (at launch, when the app is opened again, or when the network returns). Photos, single videos and Posts; joining clips still needs a connection. A post that can't go within 3 days is removed with a message. If a weak signal makes the phone send the same post twice, the server keeps one post. Off: no signal means the post fails, as before. Older apps ignore this."],
   recombee_eu_only: ["Recombee: Europe only", "With For You from Europe on: the EU database is the only one. Nothing is copied to the old US database or asked of it any more, so it can be deleted in Recombee's admin. Turning this off starts copying again (anything learned while it was on is only in the EU database). Check: GET /api/v1/recombee/health (eu_only: true, copying_to: null). Works for every app version."],
   lean_preload: ["Lighter preloading (iPhone)", "iPhones load the next 2 videos instead of 5, and read only about 10 seconds ahead in a video. About half the minutes Cloudflare billed in November were never watched. Android already loads 2. Needs app 2.3.43."],
@@ -765,6 +766,8 @@ const RENDER = {
       topics: el("select", {multiple: true, size: 5}, ...(opt.clip_topics || []).map(t => el("option", {value:t.id, text:t.name}))),
       allViewers: el("input", { type: "checkbox" }),
       testersOnly: el("input", { type: "checkbox" }),
+      priority: el("input", { type: "checkbox" }),
+      slots: el("input", { type: "text", placeholder: "e.g. 1, 3" }),
       file: el("input", { type: "file", accept: "image/jpeg,image/png,image/webp" }),
       active: el("input", { type: "checkbox", checked: true }),
       circleQ: el("input", { type: "search", maxlength: 60, placeholder: "Type a place: Ntinda" }),
@@ -845,6 +848,8 @@ const RENDER = {
       [...f.topics.options].forEach(o => { o.selected = (x?.clip_topics || []).includes(o.value); });
       f.allViewers.checked = !!x?.all_viewers;
       f.testersOnly.checked = !!(x && x.testers_only);
+      f.priority.checked = !!(x && x.priority);
+      f.slots.value = x && x.slots && x.slots.length ? x.slots.join(", ") : "";
       f.active.checked = x ? x.active : true;
       const c = x && x.circle;
       f.circleQ.value = "";
@@ -866,7 +871,8 @@ const RENDER = {
         button: f.button.value, button_value: f.button_value.value.trim(), starts_at: s.toISOString(), ends_at: en.toISOString(),
         daily_cap: f.cap.value ? Number(f.cap.value) : null, active: f.active.checked,
         testers: f.testers.value.split(/[\s,]+/).map((t) => t.replace(/^@/, "").trim()).filter(Boolean),
-        testers_only: f.testersOnly.checked, all_viewers: f.allViewers.checked, clip_topics: picked(f.topics),
+        testers_only: f.testersOnly.checked, priority: f.priority.checked,
+        slots: f.slots.value.split(/[ ,]+/).filter(Boolean).map(Number), all_viewers: f.allViewers.checked, clip_topics: picked(f.topics),
         circle: f.circlePick.value ? { place_id: f.circlePick.value, km: Number(f.circleKm.value) } : null };
       const circleWhere = body.circle ? ` within ${f.circleKm.selectedOptions[0].text} of ${circleLabel[body.circle.place_id] || body.circle.place_id}` : "";
       const where = body.testers_only ? `only the testers: ${body.testers.join(", ")}` : body.cities.length ? body.cities.map((c) => (opt.cities.find((x) => x.id === c) || { name: c }).name).join(", ")
@@ -917,6 +923,8 @@ const RENDER = {
           el("label", { class: "field" }, el("span", { text: "Views per day (optional)" }), f.cap),
           el("label", { class: "field" }, el("span", { text: "Testers: usernames who see it anywhere, first (optional, up to 10)" }), f.testers),
           el("label", { class: "row", style: "gap: 8px; margin: 4px 0;" }, f.testersOnly, el("span", { text: "Testers only (a preview: nobody else sees it)" })),
+          el("label", { class: "row", style: "gap: 8px; margin: 4px 0;" }, f.priority, el("span", { text: "Paid campaign: goes ahead of Wano TV (needs the 'Ad placement from Admin' switch; app 2.3.73)" })),
+          el("label", {}, "Paid campaign: reserved posts in each session (optional, up to 5, at least 2 apart; 1 = the first post)", f.slots),
           el("label", { class: "row", style: "gap: 8px; margin: 8px 0;" }, f.active, el("span", { text: "On" })),
           el("div", { class: "row", style: "gap: 8px;" }, save, el("button", { class: "btn secondary", text: "Clear", onclick: () => fill(null) }))),
         el("div", { class: "card" }, el("h3", { text: "All flyers (last 30 days)" }), r.items.length ? el("table", {}, el("thead", {}, el("tr", {},
@@ -926,6 +934,7 @@ const RENDER = {
               el("div", { class: "row small", style: "margin-top: 4px; gap: 6px;" },
                 el("span", { class: "pill " + (x.active ? "green" : "grey"), text: x.active ? "On" : "Off" }),
                 x.testers_only ? el("span", { class: "pill", text: "Testers only" }) : null,
+                x.priority ? el("span", { class: "pill", text: "Paid campaign" }) : null,
                 el("span", { class: "muted", text: (x.all_viewers ? "All viewers worldwide" : (x.cities.length ? x.cities : x.countries).map(placeName).join(", ")) + (x.clip_topics?.length ? " · " + x.clip_topics.map(k => opt.clip_topics?.find(t => t.id === k)?.name || k).join(", ") : "") + (x.circle ? ` · ${x.circle.km} km round ${x.circle.label}` : "") + " · until " + when(x.ends_at) }))),
             el("td", { text: num(x.stats.shown) }), el("td", { text: num(x.stats.reach) }), el("td", { text: num(x.stats.tap) }),
             el("td", { text: pct(x.stats.tap_rate) }),
