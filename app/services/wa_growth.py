@@ -26,7 +26,7 @@ from bson import ObjectId
 SOURCES = ("wa", "link")            # wa = sent with the WhatsApp button
 KINDS = ("v", "u", "tv", "c", "app")
 PLATFORMS = ("android", "ios", "other")
-SHARE_TO = ("whatsapp", "other")
+SHARE_TO = ("whatsapp", "other", "status")   # status: the video file, app 2.3.74 (status_share)
 SEEN_DAYS = 2
 _SRC = re.compile(r"^[a-z]{1,8}$")
 
@@ -69,7 +69,7 @@ async def shared(db, video_id: str, actor: Optional[str], to: Optional[str],
     await db.wa_daily.update_one({"_id": f"{day}:share:{to}"},
                                  {"$inc": {"n": 1}, "$setOnInsert": {"day": day, "step": "share", "src": to}},
                                  upsert=True)
-    if to == "whatsapp":
+    if to in ("whatsapp", "status"):
         await db.wa_posts.update_one({"_id": f"{day}:{video_id}"},
                                      {"$inc": {"shares": 1}, "$setOnInsert": {"day": day, "video_id": str(video_id)}},
                                      upsert=True)
@@ -160,11 +160,12 @@ async def stats(db, days: int = 28, now: Optional[datetime] = None) -> dict:
     async for d in db.wa_daily.find({"day": {"$gte": since}}):
         dt = datetime.strptime(d["day"], "%Y-%m-%d")
         wk = _day(dt - timedelta(days=dt.weekday()))
-        w = weeks.setdefault(wk, {"week": wk, "shared_wa": 0, "shared_other": 0, "opens_wa": 0, "opens_link": 0,
+        w = weeks.setdefault(wk, {"week": wk, "shared_wa": 0, "shared_other": 0, "shared_status": 0, "opens_wa": 0, "opens_link": 0,
                                   "opens_android": 0, "opens_ios": 0, "installs_wa": 0, "installs_link": 0})
         n = int(d.get("n") or 0)
         if d.get("step") == "share":
-            w["shared_wa" if d.get("src") == "whatsapp" else "shared_other"] += n
+            src = d.get("src")
+            w["shared_wa" if src == "whatsapp" else "shared_status" if src == "status" else "shared_other"] += n
         elif d.get("step") == "open":
             w["opens_wa" if d.get("src") == "wa" else "opens_link"] += n
             if d.get("platform") in ("android", "ios"):

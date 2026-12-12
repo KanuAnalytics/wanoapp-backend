@@ -931,6 +931,51 @@ async def share_video(
     return {"shared": True, "counted": counted}
 
 
+class StatusSetting(BaseModel):
+    on: StrictBool
+
+
+@router.get("/status-share/setting")
+async def get_status_share_setting(current_user: str = Depends(get_current_active_user)):
+    """status_share (app 2.3.74): may people post my videos to their Status?"""
+    from app.services import status_share
+    db = get_database()
+    if not await status_share.on(db):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    return await status_share.setting(db, current_user)
+
+
+@router.put("/status-share/setting")
+async def put_status_share_setting(body: StatusSetting, current_user: str = Depends(get_current_active_user)):
+    from app.services import status_share
+    db = get_database()
+    if not await status_share.on(db):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    return await status_share.set_setting(db, current_user, body.on)
+
+
+async def _status_file(video_id: str, current_user: str) -> dict:
+    from app.services import status_share
+    db = get_database()
+    try:
+        return await status_share.request(db, video_id, current_user)
+    except status_share.StatusError as e:
+        raise HTTPException(status_code=e.http, detail={"code": e.code, "message": e.message})
+
+
+@router.post("/{video_id}/status-file")
+async def make_status_file(video_id: str, current_user: str = Depends(get_current_active_user)):
+    """status_share (app 2.3.74): a copy of the video with Wano's mark and end
+    card, for WhatsApp Status. {state: ready, url} | {state: working} | {state: busy}."""
+    return await _status_file(video_id, current_user)
+
+
+@router.get("/{video_id}/status-file")
+async def check_status_file(video_id: str, current_user: str = Depends(get_current_active_user)):
+    """Same as POST: the app polls this while the file is being made."""
+    return await _status_file(video_id, current_user)
+
+
 @router.post("/{video_id}/not-interested", status_code=status.HTTP_200_OK)
 async def not_interested(
     video_id: str,

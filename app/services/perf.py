@@ -10,6 +10,9 @@ background):
     swipe_lag     the longest freeze of the screen during one swipe in the feed
     post_wait     tapped Post -> the upload is handed over and the person can leave
                   (app 2.3.70+, upload_early switch work)
+    first_video_new    first_video on the first launch after installing (app 2.3.74+)
+    first_video_guest  first_video when nobody is signed in on the phone (app 2.3.74+)
+    first_video_member first_video when someone is signed in (app 2.3.74+)
 
 with the connection type (wifi / cellular / unknown) and the phone's time
 zone ("Africa/Lagos"), which gives the country without asking for location.
@@ -24,7 +27,8 @@ from typing import Dict, List, Optional
 
 from pymongo import UpdateOne
 
-METRICS = ("first_video", "video_start", "stall", "feed_load", "swipe_lag", "post_wait")
+METRICS = ("first_video", "video_start", "stall", "feed_load", "swipe_lag", "post_wait",
+           "first_video_new", "first_video_guest", "first_video_member")
 NETS = ("wifi", "cellular", "unknown")
 # Bucket upper edges in ms; the last bucket is everything above.
 EDGES = (100, 250, 500, 750, 1000, 1500, 2000, 3000, 5000, 8000, 13000, 20000, 40000)
