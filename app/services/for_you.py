@@ -405,9 +405,9 @@ async def _assemble(db, page, ids, excluded: set, own, user: dict, following: li
         known = {u["_id"] for u in found}
         inactive = {u["_id"] for u in found if u.get("is_active") is False}
         if own is None:
-            # Signed out: only creators with a known birthday of 18+ (app/services/guest_safe.py).
-            from app.services import staff
-            inactive |= {u["_id"] for u in found if not staff.is_adult(u)}
+            # Signed out: only creators with a known birthday, 16+ (app/services/guest_safe.py).
+            from app.services import guest_safe
+            inactive |= {u["_id"] for u in found if not guest_safe.public_ok(u)}
         for k in queues:
             queues[k] = [d for d in queues[k] if d.get("creator_id") in known and d.get("creator_id") not in inactive]
 

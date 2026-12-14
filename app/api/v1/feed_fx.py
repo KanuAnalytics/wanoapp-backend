@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, StrictBool
 
 from app.api.deps import get_current_active_user
+from app.services import guest_safe as _guest_safe
 from app.api.v1.feed import _viewer_if_signed_in
 from app.core.database import get_database
 from app.services import creator_push, feed_fx, home_ground as hg
@@ -25,6 +26,7 @@ async def _ready(db):
 
 
 @router.get("/{video_id}/reactions")
+@_guest_safe.adults_only_for_guests
 async def get_reactions(video_id: str, current_user=Depends(_viewer_if_signed_in)):
     db = get_database()
     await _ready(db)
@@ -39,6 +41,7 @@ async def post_reaction(video_id: str, body: ReactionIn, current_user: str = Dep
 
 
 @router.get("/{video_id}/top-comment")
+@_guest_safe.adults_only_for_guests
 async def get_top_comment(video_id: str, current_user=Depends(_viewer_if_signed_in)):
     db = get_database()
     await creator_push.require(db, "feed_fx")

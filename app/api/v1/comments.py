@@ -181,6 +181,7 @@ from typing import Dict, Iterable, List, Optional
 from datetime import datetime
 from bson import ObjectId
 from app.core.database import get_database
+from app.services import guest_safe as _guest_safe
 from app.api.deps import get_current_active_user, get_optional_active_user, require_admin
 from pydantic import BaseModel, Field
 from app.models.comment import CommentCreate, CommentUpdate, CommentResponse
@@ -497,6 +498,7 @@ async def _guarded(db, q: dict, current_user: Optional[str], video_oid) -> dict:
 
 
 @router.get("/video/{video_id}", response_model=List[CommentResponse])
+@_guest_safe.adults_only_for_guests
 async def get_video_comments(
     video_id: str,
     skip: int = Query(0, ge=0),
@@ -559,6 +561,7 @@ async def get_video_comments(
     return comments
 
 @router.get("/{comment_id}/replies", response_model=List[CommentResponse])
+@_guest_safe.adults_only_for_guests
 async def get_comment_replies(
     comment_id: str,
     skip: int = Query(0, ge=0),

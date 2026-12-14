@@ -1,8 +1,9 @@
 """Data for wanoafrica.com's public pages (Nov 2026).
 
 Everything here is what anyone could already see in the app without logging in,
-shaped for the website and cached, with one extra rule: the open web never shows
-an under-18's name, face or posts (home_ground.is_minor), and banned, deleted or
+shaped for the website and cached, with one extra rule: the open web shows a
+person's name, face or posts only when their birthday is known and they are 16
+or older (guest_safe.public_ok, Eilmer 14 Dec 2026), and banned, deleted or
 deactivated accounts don't exist here.
 
 - creator(username)       wanoafrica.com/@username
@@ -24,6 +25,7 @@ from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
 from app.services import home_ground
+from app.services import guest_safe
 
 SITE = "https://wanoafrica.com"
 CACHE_SECONDS = 600
@@ -79,8 +81,8 @@ def _visible_post() -> dict:
 
 
 def _ok_user(u: Optional[dict]) -> bool:
-    return bool(u) and u.get("is_active") is not False and u.get("is_banned") is not True \
-        and not u.get("deleted_at") and not home_ground.is_minor(u)
+    from app.services import guest_safe
+    return guest_safe.public_ok(u)
 
 
 _EMAILISH = re.compile(r"@[^@\s]+\.[A-Za-z]{2,}")
@@ -237,7 +239,7 @@ async def creators_index(db) -> List[dict]:
     ids = list(last)
     for i in range(0, len(ids), 1000):
         async for u in db.users.find({"_id": {"$in": ids[i:i + 1000]}, "is_active": {"$ne": False},
-                                      **home_ground.adult_filter()},
+                                      **guest_safe.public_filter()},
                                      {"username": 1, "followers_count": 1, "is_banned": 1, "deleted_at": 1}):
             name = public_handle(u.get("username"))
             if not name or u.get("is_banned") is True or u.get("deleted_at"):
@@ -717,7 +719,8 @@ async def video(db, video_id: str) -> Optional[dict]:
                                  "is_active": 1, "is_banned": 1, "deleted_at": 1})
     if not u or u.get("is_active") is False or u.get("is_banned") is True or u.get("deleted_at"):
         return None
-    if home_ground.is_minor(u):
+    from app.services import guest_safe
+    if not guest_safe.public_ok(u):
         return {"_id": str(v["_id"]), "limited": True}
     from app.services import thumbnails
     handle = public_handle(u.get("username"))

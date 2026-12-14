@@ -153,3 +153,13 @@ async def require_admin(current_user: str = Depends(get_current_active_user)) ->
     if not user or str(user.get("user_type", "")).lower() != "admin":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
     return current_user
+
+
+async def get_viewer_or_none(token: Optional[str] = Depends(oauth2_scheme_optional)) -> Optional[str]:
+    """The signed-in user's id when a valid token is sent, else None (never refuses)."""
+    if not token:
+        return None
+    try:
+        return await get_current_user(token)
+    except HTTPException:
+        return None

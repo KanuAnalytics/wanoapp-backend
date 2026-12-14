@@ -9,6 +9,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import get_optional_active_user
+from app.services import guest_safe as _guest_safe
 from app.core.database import get_database
 from app.services import leaderboard
 
@@ -16,6 +17,7 @@ router = APIRouter()
 
 
 @router.get("/weekly")
+@_guest_safe.adults_only_for_guests
 async def weekly(
     week: Literal["current", "last"] = "current",
     country: Optional[str] = Query(None, pattern=r"^[A-Za-z]{2}$"),

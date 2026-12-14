@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.api.deps import get_optional_active_user, require_admin
+from app.services import guest_safe as _guest_safe
 from app.core.database import get_database
 from app.services import admin_log
 from app.services import challenges as svc
@@ -70,6 +71,7 @@ async def list_challenges(current_user: Optional[str] = Depends(get_optional_act
 
 
 @router.get("/{challenge_id}/leaderboard")
+@_guest_safe.adults_only_for_guests
 async def leaderboard(challenge_id: str, limit: int = Query(50, ge=1, le=100),
                       current_user: Optional[str] = Depends(get_optional_active_user)):
     db = get_database()

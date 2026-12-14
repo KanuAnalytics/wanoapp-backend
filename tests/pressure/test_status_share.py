@@ -299,3 +299,38 @@ async def test_SS17_long_video_cut_to_status_length(tmp_path):
     info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(out)],
                                      capture_output=True, text=True, timeout=30).stdout)
     assert abs(float(info["format"]["duration"]) - (status_share.CLIP_SECONDS + status_share.CARD_SECONDS)) < 0.6
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+async def test_SS18_file_is_in_a_format_whatsapp_status_accepts(tmp_path):
+    """WhatsApp on iPhone said "Couldn't add" to the first copies: x264 had
+    picked High @ level 6.2 on a microsecond timescale. Every copy must be
+    Main @ 3.1, yuv420p, 30 fps, AAC 44.1 kHz stereo, moov at the front."""
+    import json
+    from app.services import status_share
+    for name, args in {
+        "sound": ["-f", "lavfi", "-i", "testsrc=size=1080x1920:rate=60", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+                  "-t", "3", "-shortest"],
+        "silent": ["-f", "lavfi", "-i", "testsrc=size=1280x720:rate=24", "-t", "3"],
+    }.items():
+        src = tmp_path / f"{name}.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *args, "-c:v", "libx264", "-preset", "ultrafast", "-profile:v", "high", "-pix_fmt", "yuv420p",
+                        str(src)], check=True, timeout=60)
+        dest = tmp_path / f"out-{name}.mp4"
+        dest.write_bytes(status_share.make_file(str(src), "sanyu"))
+        info = json.loads(subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries",
+             "stream=codec_type,codec_name,profile,level,pix_fmt,r_frame_rate,time_base,sample_rate,channels",
+             "-of", "json", str(dest)], capture_output=True, text=True, timeout=30).stdout)
+        v = next(s for s in info["streams"] if s["codec_type"] == "video")
+        a = next(s for s in info["streams"] if s["codec_type"] == "audio")
+        assert (v["codec_name"], v["profile"], v["level"], v["pix_fmt"]) == ("h264", "Main", 31, "yuv420p"), v
+        assert v["r_frame_rate"] == "30/1" and v["time_base"] == "1/30000", v
+        assert (a["codec_name"], a["sample_rate"], a["channels"]) == ("aac", "44100", 2), a
+        head = dest.read_bytes()[:4096]
+        assert b"moov" in head                                   # faststart
+
+
+async def test_SS19_copies_made_the_old_way_are_made_again(client, db, jobs):
+    from app.services import status_share
+    assert status_share._key("v1", "Sanyu").endswith(f":r{status_share.RECIPE}") and status_share.RECIPE >= 2

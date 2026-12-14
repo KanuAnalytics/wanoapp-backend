@@ -9,9 +9,10 @@ from fastapi import APIRouter, HTTPException, Depends, Header, Request, status, 
 from bson import ObjectId
 from datetime import datetime, timezone as _utc_tz
 from app.models.video import Video, VideoType, VideoPrivacy
+from app.services import guest_safe as _guest_safe
 from app.core.database import get_database
 from app.core.config import settings
-from app.api.deps import get_current_active_user, get_optional_active_user, get_verified_user
+from app.api.deps import get_current_active_user, get_optional_active_user, get_verified_user, get_viewer_or_none
 from app.services.expo import send_push_message
 from app.services.metrics_service import metrics_buffer
 from pydantic import BaseModel, ConfigDict, HttpUrl, Field, StrictBool, model_validator
@@ -564,11 +565,13 @@ async def create_video(
     return VideoResponse(**video_doc)
 
 @router.get("/", response_model=List[VideoResponse])
+@_guest_safe.adults_only_for_guests
 async def get_videos(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=50),
     video_type: Optional[VideoType] = None,
-    privacy: Optional[VideoPrivacy] = None
+    privacy: Optional[VideoPrivacy] = None,
+    current_user: Optional[str] = Depends(get_viewer_or_none),
 ):
     """Get all public videos with pagination"""
     db = get_database()
@@ -601,6 +604,7 @@ async def get_videos(
     return videos
 
 @router.get("/{video_id}/replies")
+@_guest_safe.adults_only_for_guests
 async def video_replies(
     video_id: str,
     cursor: Optional[str] = Query(None, max_length=200),
@@ -614,10 +618,12 @@ async def video_replies(
 
 # --- Search endpoint ---
 @router.get("/search")
+@_guest_safe.adults_only_for_guests
 async def search_videos(
     q: str = Query(..., description="Search query", max_length=200),
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=50),
+    current_user: Optional[str] = Depends(get_viewer_or_none),
 ):
     """
     Search public videos: words in the title, description or hashtags
@@ -720,7 +726,7 @@ async def get_video(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Video not found"
         )
-    # Signed out: only posts by creators with a known birthday of 18+ (app/services/guest_safe.py).
+    # Signed out: only posts by creators with a known birthday, 16+ (app/services/guest_safe.py).
     if not current_user:
         from app.services import guest_safe
         if not await guest_safe.adult_ids(db, [video.get("creator_id")]):

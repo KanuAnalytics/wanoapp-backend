@@ -78,6 +78,13 @@ _WA = {"on": False}
 # /og/<id>.jpg: a ~720px JPEG with no camera data, which WhatsApp always shows
 # (it skips big pictures, and can't show iPhone HEIC ones).
 _SMALLPHOTO = {"on": False}
+# share_more_videos switch (Dec 2026): a video's page also shows six more Wano videos
+# that open in the app (or its store page), and keeps the main button on screen.
+# 2,200 link opens a week brought 3 installs: people watched in the browser and left.
+_MORE = {"on": False}
+_MORE_CACHE = {"at": 0.0, "items": []}
+MORE_COUNT = 6
+MORE_CACHE_SECONDS = 600
 
 
 def _server_base() -> str:
@@ -98,8 +105,9 @@ async def _refresh_brand() -> bool:
             _OPEN["on"] = await creator_push.on(get_database(), "open_after_install")
             _WA["on"] = await creator_push.on(get_database(), "wa_share")
             _SMALLPHOTO["on"] = await creator_push.on(get_database(), "share_photo_small")
+            _MORE["on"] = await creator_push.on(get_database(), "share_more_videos")
         except Exception:
-            _BRAND["on"] = _PLAY["on"] = _OPEN["on"] = _WA["on"] = _SMALLPHOTO["on"] = False
+            _BRAND["on"] = _PLAY["on"] = _OPEN["on"] = _WA["on"] = _SMALLPHOTO["on"] = _MORE["on"] = False
         _BRAND["at"] = time.monotonic()
     return _BRAND["on"]
 
@@ -229,9 +237,10 @@ async def _shareable(db, video_id: str):
 
 
 def _young(creator: Optional[dict]) -> bool:
-    """A young person's post: no name, picture, title or player on the open web."""
-    from app.services.home_ground import is_minor
-    return bool(creator) and is_minor(creator)
+    """A post the open web may only point to (no name, picture, title or player):
+    its creator is under 16 or has no known birthday (guest_safe.public_ok)."""
+    from app.services import guest_safe
+    return bool(creator) and not guest_safe.public_ok(creator)
 
 
 async def _small_photos(db, video: dict) -> dict:
@@ -339,6 +348,14 @@ text-decoration:none;font-weight:600;font-size:15px;background:#26262b;color:#ff
 .cta a.primary{background:linear-gradient(90deg,#3AB586,#73BD8C);flex-basis:100%;font-size:16px;padding:14px}
 .get{margin-top:18px;color:#d6d6dc;font-size:14px;text-align:center}
 .gone{text-align:center;padding:96px 16px}
+.more{margin-top:26px}.more h2{font-size:16px;margin:0 0 10px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.grid a{position:relative;display:block;aspect-ratio:9/16;border-radius:8px;overflow:hidden;background:#1b1b20}
+.grid img{width:100%;height:100%;object-fit:cover;display:block}
+.grid span{position:absolute;left:0;right:0;bottom:0;padding:16px 6px 6px;font-size:11px;line-height:1.25;color:#fff;
+background:linear-gradient(transparent,rgba(0,0,0,.8));overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.stick{position:sticky;bottom:0;padding:10px 0 12px;background:linear-gradient(transparent,#0b0b0d 30%)}
+.stick .cta{margin-top:0}
 """
 
 
@@ -409,6 +426,65 @@ def _cta(video_id: Optional[str], path: Optional[str] = None) -> str:
         return ""
     pitch = '<p class="get">More African videos, films and chat on Wano. Free, and light on your data.</p>'
     return f'{pitch}<div class="cta">{"".join(links)}</div>{_open_pixel(path)}'
+
+
+def _open_href(path: str) -> Optional[str]:
+    """Where tapping a post should go: on Android the app (or Play if it isn't
+    there), on iPhone the App Store, elsewhere that post's page."""
+    scheme = re.sub(r"[^a-z0-9+.-]", "", (settings.APP_SCHEME or "").lower())
+    ios, android = _store_links(path)
+    plat = _platform()
+    if plat == "android" and android and scheme:
+        pkg = re.sub(r"[^A-Za-z0-9._]", "", (parse_qs(urlparse(android).query).get("id") or [""])[0])
+        return (f"intent://{path}#Intent;scheme={scheme};" + (f"package={pkg};" if pkg else "")
+                + f"S.browser_fallback_url={quote(android, safe='')};end")
+    if plat == "ios" and ios:
+        return ios
+    return f"{_base()}/{path}"
+
+
+async def _more_posts(db, exclude: str) -> list:
+    """share_more_videos: popular recent videos by creators the open web may show
+    (guest_safe.public_ok: a known birthday, 16+). Cached for everyone."""
+    import time
+    from datetime import datetime, timedelta
+    if time.monotonic() - _MORE_CACHE["at"] > MORE_CACHE_SECONDS:
+        from app.services import guest_safe
+        from app.services.public_site import _visible_post, masked
+        since = datetime.utcnow() - timedelta(days=21)
+        docs = await db.videos.find(
+            {**_visible_post(), "created_at": {"$gte": since}, "media_type": {"$ne": "photo"}},
+            {"title": 1, "description": 1, "creator_id": 1, "urls": 1, "remoteUrl_CF": 1, "remoteUrl": 1,
+             "stream_uid": 1, "views_count": 1, "images": 1}).sort("views_count", -1).limit(60).to_list(60)
+        docs = [d for d in docs if not d.get("images")]
+        ok = {str(i) for i in await guest_safe.adult_ids(db, [d.get("creator_id") for d in docs])}
+        items, seen = [], set()
+        for d in docs:
+            c = str(d.get("creator_id"))
+            if c not in ok or c in seen:
+                continue
+            thumb = _safe_https((d.get("urls") or {}).get("thumbnail"))
+            if not thumb or thumb == DEFAULT_THUMBNAIL:
+                host, uid = _stream(d)
+                thumb = _stream_thumbnail(host, uid) if uid else None
+            if not thumb:
+                continue
+            seen.add(c)
+            items.append({"id": str(d["_id"]), "thumb": thumb,
+                          "title": _clean(masked(d.get("title") or d.get("description") or ""), 60)})
+            if len(items) >= MORE_COUNT + 1:
+                break
+        _MORE_CACHE.update(at=time.monotonic(), items=items)
+    return [i for i in _MORE_CACHE["items"] if i["id"] != exclude][:MORE_COUNT]
+
+
+def _more_html(items: list) -> str:
+    if not items:
+        return ""
+    cells = "".join(
+        f'<a href="{_e(_open_href("v/" + i["id"]))}"><img src="{_e(i["thumb"])}" alt="" loading="lazy">'
+        + (f'<span>{_e(i["title"])}</span>' if i["title"] else "") + "</a>" for i in items)
+    return f'<section class="more"><h2>More on Wano</h2><div class="grid">{cells}</div></section>'
 
 
 def _open_pixel(path: str) -> str:
@@ -526,6 +602,11 @@ async def watch_page(video_id: str, request: Request):
         ld = f'<script type="application/ld+json">{_json_ld(data)}</script>'
 
     robots = '<meta name="robots" content="noindex, nofollow">' if m["unlisted"] else ""
+    if _MORE["on"] and not m["photo"]:
+        # The button stays on screen while people look at more videos underneath.
+        more_and_cta = f'<div class="stick">{_cta(m["id"])}</div>{_more_html(await _more_posts(db, m["id"]))}'
+    else:
+        more_and_cta = _cta(m["id"])
     body = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{_e(m["title"])} · Wano</title>
@@ -540,7 +621,7 @@ async def watch_page(video_id: str, request: Request):
 <h1>{_e(m["title"])}</h1>
 {"".join(f"<p>{_e(p)}</p>" for p in m["paragraphs"]) if m["photo"] and m["paragraphs"] else f"<p>{_e(m['description'])}</p>"}
 <div class="by">{_e(m["creator"])} · Wano</div>
-{_cta(m["id"])}</main></body></html>"""
+{more_and_cta}</main></body></html>"""
     cache = "private, max-age=60" if m["unlisted"] else "public, max-age=300"
     return Response(body, media_type="text/html; charset=utf-8",
                     headers=_headers(cache=cache, noindex=m["unlisted"], frameable=False))

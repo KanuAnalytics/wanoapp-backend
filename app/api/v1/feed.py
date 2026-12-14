@@ -665,7 +665,7 @@ async def get_feed_v2(
                   or (current_user and str(f.get("creator_id")) == current_user)):
             featured = f
         if featured and not current_user and not await guest_safe.adult_ids(db, [featured.get("creator_id")]):
-            featured = None   # signed out: only posts by known 18+ creators
+            featured = None   # signed out: only posts by creators with a known birthday, 16+
 
     async def _user_doc():
         if not current_user:

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel, Field
 
 from app.services import admin_log
+from app.services import guest_safe as _guest_safe
 from app.api.deps import get_current_active_user, get_optional_active_user, require_admin
 from app.core.database import get_database
 from app.services import points
@@ -144,6 +145,7 @@ Month = Path(..., pattern=r"^20\d\d-(0[1-9]|1[0-2])$")
 
 
 @router.get("/pool")
+@_guest_safe.adults_only_for_guests
 async def pool(current_user=Depends(get_optional_active_user)):
     """This month's creator pool and what last month's paid per 1,000 points."""
     return await points.public_pool(get_database())

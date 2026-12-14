@@ -153,8 +153,20 @@ async def check(db, video_id: str, user_id: str) -> tuple:
     return video, creator
 
 
+# How the file is encoded: what WhatsApp Status (and iPhone's own player and
+# TikTok/Instagram) accept everywhere. Without -profile/-level x264 picked High
+# @ level 6.2 with a microsecond timescale, and WhatsApp on iPhone answered
+# "Couldn't add" (Dec 2026). Main @ 3.1, 30 fps on a 30k timescale, capped bitrate.
+ENCODE = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-threads", "2",
+          "-profile:v", "main", "-level:v", "3.1", "-pix_fmt", "yuv420p", "-r", "30",
+          "-video_track_timescale", "30000", "-maxrate", "2500k", "-bufsize", "5000k",
+          "-c:a", "aac", "-b:a", "96k", "-ar", "44100", "-ac", "2", "-movflags", "+faststart"]
+# Bump when ENCODE or the look changes: copies made the old way are made again.
+RECIPE = 2
+
+
 def _key(video_id: str, handle: str) -> str:
-    return f"{video_id}:{handle.lower()}"
+    return f"{video_id}:{handle.lower()}:r{RECIPE}"
 
 
 async def request(db, video_id: str, user_id: str, now: Optional[datetime] = None) -> dict:
@@ -272,7 +284,7 @@ def clean_handle(handle: str) -> str:
 
 
 def card_png(handle: str) -> bytes:
-    """The 2-second end card: Wano, @creator, and where to watch more."""
+    """The 2-second end card: Wano, @creator, and how to get the app."""
     from io import BytesIO
     from PIL import Image, ImageDraw
     img = Image.new("RGB", (OUT_W, OUT_H), DARK)
@@ -287,8 +299,11 @@ def card_png(handle: str) -> bytes:
     except Exception:
         y = _centre(d, 520, "Wano", 88, LIGHT)
     y = _centre(d, y + 20, f"@{clean_handle(handle)}", 44, (185, 191, 193))
-    y = _centre(d, y + 90, "Watch more on Wano", 46, LIGHT)
-    _centre(d, y + 30, "wanoafrica.com", 40, (58, 181, 134))
+    # People watching a Status can't tap a link: the card names the app and
+    # where to find it (Dec 2026, Eilmer: "Get Wano App", not just the website).
+    y = _centre(d, y + 90, "Get Wano App", 52, LIGHT)
+    y = _centre(d, y + 24, "Free on Play Store & App Store", 36, (58, 181, 134))
+    _centre(d, y + 40, "Search \u201cWano\u201d", 34, (185, 191, 193))
     out = BytesIO()
     img.save(out, "PNG")
     return out.getvalue()
@@ -356,8 +371,7 @@ def ffmpeg_args(src: str, card: str, mark: str, out: str) -> list:
             "-i", mark,
             "-f", "lavfi", "-t", str(CARD_SECONDS), "-i", "anullsrc=r=44100:cl=stereo",
             "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-threads", "2",
-            "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", out]
+            *ENCODE, out]
 
 
 def make_file(src: str, handle: str) -> bytes:
@@ -404,8 +418,7 @@ def _silent_args(src: str, card: str, mark: str, out: str, length: Optional[floa
             "-f", "lavfi", "-t", str(length), "-i", "anullsrc=r=44100:cl=stereo",
             "-f", "lavfi", "-t", str(CARD_SECONDS), "-i", "anullsrc=r=44100:cl=stereo",
             "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-threads", "2",
-            "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", out]
+            *ENCODE, out]
 
 
 def _store(video_id: str, data: bytes) -> str:

@@ -79,7 +79,7 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 # Nov 2026, app 2.3.63 (Wano TV)
                 "tv_info", "tv_data_saver", "tv_parts", "tv_clip_it", "tv_story", "music_import",
                 # Dec 2026, server only (every app version)
-                "photo_clean", "share_photo_small",
+                "photo_clean", "share_photo_small", "share_more_videos",
                 # Dec 2026, app 2.3.67
                 "photo_shrink", "studio_photos",
                 # Dec 2026, app 2.3.70

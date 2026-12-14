@@ -9,6 +9,7 @@ from bson import ObjectId
 import logging
 
 from app.api.deps import get_current_active_user
+from app.services import guest_safe as _guest_safe
 from app.core.database import get_database
 from app.services.songs import MOODS, find_song, list_genres, list_songs, song_out
 
@@ -112,6 +113,7 @@ def _sound_metadata(song, *, available=True):
 
 
 @router.get("/trending")
+@_guest_safe.adults_only_for_guests
 async def trending_sounds(
     country: Optional[str] = Query(None, pattern=r"^[A-Za-z]{2}$"),
     limit: int = Query(20, ge=1, le=50),
@@ -165,6 +167,7 @@ async def trending_sounds(
 
 
 @router.get("/sounds/{sound_id}/posts")
+@_guest_safe.adults_only_for_guests
 async def sound_posts(
     sound_id: str,
     skip: int = Query(0, ge=0, le=5000),

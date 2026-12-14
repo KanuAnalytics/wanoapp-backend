@@ -7,6 +7,7 @@ from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.deps import get_current_active_user, get_optional_active_user
+from app.services import guest_safe as _guest_safe
 from app.core.database import get_database
 from app.services import creator_push as cp
 
@@ -14,6 +15,7 @@ router = APIRouter()
 
 
 @router.get("/picks")
+@_guest_safe.adults_only_for_guests
 async def picks(current_user: Optional[str] = Depends(get_optional_active_user)):
     db = get_database()
     await cp.require(db, "picks")
@@ -69,6 +71,7 @@ async def share_trial(video_id: str, current_user: str = Depends(get_current_act
 # ---------------------------------------------------------------- @mentions
 
 @router.get("/mentions/suggest")
+@_guest_safe.adults_only_for_guests
 async def mention_suggest(q: str = Query("", max_length=40),
                           current_user: Optional[str] = Depends(get_optional_active_user)):
     from app.services import mentions
@@ -78,6 +81,7 @@ async def mention_suggest(q: str = Query("", max_length=40),
 
 
 @router.get("/mentions/resolve")
+@_guest_safe.adults_only_for_guests(whole_404=True)
 async def mention_resolve(username: str = Query(..., max_length=40),
                           current_user: Optional[str] = Depends(get_optional_active_user)):
     from app.services import mentions

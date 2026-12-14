@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, StrictStr
 
 from app.api.deps import get_current_active_user, get_optional_active_user
+from app.services import guest_safe as _guest_safe
 from app.core.database import get_database
 from app.services import features, home_ground as hg, leaderboard
 
@@ -96,6 +97,7 @@ async def set_home(body: HomeIn, current_user: str = Depends(get_current_active_
 
 
 @router.get("/battle")
+@_guest_safe.adults_only_for_guests
 async def battle(level: Literal["country", "city"] = "country", week: Literal["current", "last"] = "current",
                  current_user: Optional[str] = Depends(get_optional_active_user)):
     db = get_database()
@@ -105,6 +107,7 @@ async def battle(level: Literal["country", "city"] = "country", week: Literal["c
 
 
 @router.get("/board")
+@_guest_safe.adults_only_for_guests
 async def board(city: Optional[str] = Query(None, max_length=40), country: Optional[str] = Query(None, max_length=2),
                 week: Literal["current", "last"] = "current",
                 current_user: Optional[str] = Depends(get_optional_active_user)):
@@ -139,6 +142,7 @@ PULSE_POSTS = 12
 
 
 @router.get("/pulse")
+@_guest_safe.adults_only_for_guests
 async def pulse(city: Optional[str] = Query(None, max_length=40), country: Optional[str] = Query(None, max_length=2),
                 current_user: Optional[str] = Depends(get_optional_active_user)):
     """What's happening in a place: how many people represent it, who joined this

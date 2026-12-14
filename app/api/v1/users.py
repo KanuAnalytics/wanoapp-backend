@@ -14,6 +14,7 @@ from enum import Enum
 from bson import ObjectId
 from datetime import datetime
 from app.models.base import PyObjectId
+from app.services import guest_safe as _guest_safe
 from app.models.user import StandardUser, ArtistUser, AdvertiserUser, AdminUser, UserType
 from app.core.database import get_database
 from app.core.disposable_email import ensure_not_disposable_email
@@ -1825,6 +1826,7 @@ async def get_users(
     return users
 
 @router.get("/{user_id}", response_model=UserResponse)
+@_guest_safe.adults_only_for_guests(viewer_arg="viewer", whole_404=True)
 async def get_user(
     user_id: str,
     viewer: Optional[str] = Depends(get_optional_viewer),
