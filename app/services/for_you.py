@@ -400,9 +400,14 @@ async def _assemble(db, page, ids, excluded: set, own, user: dict, following: li
     creator_ids = {d.get("creator_id") for q in queues.values() for d in q if d.get("creator_id")}
     if creator_ids:
         # One read for both: who exists, and who of them is switched off.
-        found = [u async for u in db.users.find({"_id": {"$in": list(creator_ids)}}, {"_id": 1, "is_active": 1})]
+        found = [u async for u in db.users.find({"_id": {"$in": list(creator_ids)}},
+                                                {"_id": 1, "is_active": 1, "date_of_birth": 1})]
         known = {u["_id"] for u in found}
         inactive = {u["_id"] for u in found if u.get("is_active") is False}
+        if own is None:
+            # Signed out: only creators with a known birthday of 18+ (app/services/guest_safe.py).
+            from app.services import staff
+            inactive |= {u["_id"] for u in found if not staff.is_adult(u)}
         for k in queues:
             queues[k] = [d for d in queues[k] if d.get("creator_id") in known and d.get("creator_id") not in inactive]
 
@@ -428,6 +433,9 @@ async def _assemble(db, page, ids, excluded: set, own, user: dict, following: li
         docs = await _popular_backup(db, [ObjectId(x) for x in used if ObjectId.is_valid(x)], own)
         known_ok = {u["_id"] async for u in db.users.find(
             {"_id": {"$in": list({d.get("creator_id") for d in docs})}, "is_active": {"$ne": False}}, {"_id": 1})}
+        if own is None:
+            from app.services import guest_safe
+            known_ok &= await guest_safe.adult_ids(db, known_ok)
         queues["popular"] = [d for d in docs if d.get("creator_id") in known_ok]
 
     for src in _slot_plan(slots, quotas):

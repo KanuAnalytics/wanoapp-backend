@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, 
 from app.core.database import get_database
 from app.api.deps import get_current_user, get_optional_active_user, oauth2_scheme_optional
 from app.services.metrics_service import metrics_buffer
-from app.services import for_you, new_feed, post_writing, thumbnails, trending
+from app.services import for_you, guest_safe, new_feed, post_writing, thumbnails, trending
 from app.services.recommendations import viewer_id
 from pydantic import BaseModel
 from bson import ObjectId
@@ -149,6 +149,7 @@ async def _with_replies(videos: List["FeedVideo"]) -> List["FeedVideo"]:
 
 
 @router.get("/", response_model=List[FeedVideo])
+@guest_safe.adults_only_for_guests
 async def get_feed(
     response: Response,
     current_user: Optional[str] = Depends(get_optional_active_user),
@@ -635,6 +636,7 @@ RECOMBEE_SCENARIOS = {"for-you", "trending", "explore", "default"}
 
 
 @router.get("/v2", response_model=List[FeedVideo])
+@guest_safe.adults_only_for_guests
 async def get_feed_v2(
     scenario: str,
     current_user: Optional[str] = Depends(get_optional_active_user),
@@ -662,6 +664,8 @@ async def get_feed_v2(
         if f and (f.get("privacy") in ("public", "unlisted")
                   or (current_user and str(f.get("creator_id")) == current_user)):
             featured = f
+        if featured and not current_user and not await guest_safe.adult_ids(db, [featured.get("creator_id")]):
+            featured = None   # signed out: only posts by known 18+ creators
 
     async def _user_doc():
         if not current_user:
@@ -760,6 +764,7 @@ async def _viewer_if_signed_in(token: Optional[str] = Depends(oauth2_scheme_opti
 
 
 @router.get("/trending", response_model=List[FeedVideo])
+@guest_safe.adults_only_for_guests
 async def get_trending(
     country: Optional[str] = Query(None, min_length=2, max_length=8),
     limit: int = Query(20, ge=1, le=100),
@@ -824,6 +829,7 @@ async def _hydrate_trending(db, oids: list, user_doc: dict, extra: Optional[dict
 
 
 @router.get("/trending-board", response_model=List[FeedVideo])
+@guest_safe.adults_only_for_guests
 async def get_trending_board(
     country: Optional[str] = Query(None, min_length=2, max_length=2),
     skip: int = Query(0, ge=0, le=200),

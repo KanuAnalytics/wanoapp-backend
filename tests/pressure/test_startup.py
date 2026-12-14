@@ -32,7 +32,7 @@ async def test_ST1_lifespan_starts_serves_and_stops(db, monkeypatch):
             await asyncio.sleep(1.5)                     # the loops take a first turn
             transport = httpx.ASGITransport(app=main.app)
             async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
-                assert (await c.get("/health")).json() == {"status": "healthy"}
+                assert (await c.get("/health")).json()["status"] == "healthy"
                 r = await c.get("/api/v1/config/features")
                 assert r.status_code == 200 and r.json()["wa_share"] is False
                 r = await c.options("/api/v1/config/features", headers={

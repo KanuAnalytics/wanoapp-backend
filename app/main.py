@@ -257,4 +257,5 @@ async def root():
 
 @app.get("/health")
 async def health_check():
-    return {"status": "healthy"}
+    # guest_feed: signed-out viewers see only known-18+ creators (app/services/guest_safe.py).
+    return {"status": "healthy", "guest_feed": "adults-only"}

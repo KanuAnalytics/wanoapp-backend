@@ -720,6 +720,11 @@ async def get_video(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Video not found"
         )
+    # Signed out: only posts by creators with a known birthday of 18+ (app/services/guest_safe.py).
+    if not current_user:
+        from app.services import guest_safe
+        if not await guest_safe.adult_ids(db, [video.get("creator_id")]):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video not found")
 
     # Views are counted here as well as in POST /{video_id}/watch. Builds
     # already in the stores count a view by opening the video and never call
