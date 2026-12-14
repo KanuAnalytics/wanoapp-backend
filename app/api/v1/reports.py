@@ -405,6 +405,9 @@ class ModerationItem(BaseModel):
     categories: dict = {}
     created_at: Optional[datetime] = None
     held_at: Optional[datetime] = None
+    # What the automatic nudity check saw (app/services/nudity_check.py), if anything.
+    auto: Optional[dict] = None
+    held_by: Optional[str] = None
 
 
 class Decision(BaseModel):
@@ -419,13 +422,16 @@ async def moderation_queue(
 ):
     """Posts waiting for review: held ones first, then the most flagged."""
     db = get_database()
-    q = {"is_active": True, "$or": [{"moderation.state": moderation.HELD}, {"moderation.flags": {"$gt": 0}}]}
+    q = {"is_active": True, "$or": [{"moderation.state": moderation.HELD}, {"moderation.flags": {"$gt": 0}},
+                                    {"moderation.auto.verdict": {"$in": ["strong", "possible"]},
+                                     "moderation.state": {"$nin": [moderation.CLEARED, moderation.REMOVED]}}]}
     docs = await db.videos.find(q, {"title": 1, "urls.thumbnail": 1, "creator_id": 1, "created_at": 1,
                                     "moderation": 1}).limit(1000).to_list(1000)
 
     def key(d):
         m = d.get("moderation") or {}
-        return (0 if m.get("state") == moderation.HELD else 1, -(m.get("flags") or 0))
+        auto = (m.get("auto") or {}).get("verdict")
+        return (0 if m.get("state") == moderation.HELD else 1, 0 if auto == "strong" else 1, -(m.get("flags") or 0))
     docs.sort(key=key)
     docs = docs[:limit]
     counts = {}
@@ -447,6 +453,9 @@ async def moderation_queue(
             state=m.get("state"), flags=int(m.get("flags") or 0), reports=c["n"], categories=c["cats"],
             created_at=d.get("created_at") if isinstance(d.get("created_at"), datetime) else None,
             held_at=m.get("held_at") if isinstance(m.get("held_at"), datetime) else None,
+            auto=({"verdict": m["auto"].get("verdict"), "found": (m["auto"].get("found") or [])[:5]}
+                  if isinstance(m.get("auto"), dict) and m["auto"].get("verdict") in ("strong", "possible") else None),
+            held_by=m.get("held_by") if isinstance(m.get("held_by"), str) else None,
         ))
     return out
 

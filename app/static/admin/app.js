@@ -228,6 +228,8 @@ const FEATURES = {
   photo_clean: ["Photos: clean on upload", "Photos are tidied as they're uploaded, before they go on the public CDN: the GPS position and other camera data are removed (on 4 Dec, 3 of 119 recent photos still showed where they were taken), iPhone HEIC photos become JPEGs every browser and WhatsApp can show, and photos bigger than 2160 px or 1.5 MB are made smaller (JPEG, quality 85). Stickers and logos with see-through parts, animated GIFs and small clean JPEGs are stored as sent. If anything goes wrong the photo is stored as sent, so uploads never fail because of this. Works for every app version. Photos already uploaded aren't changed."],
   share_photo_small: ["Share pages: small photos", "Photo posts' pages on wanoafrica.com show the small copies of the photos (about 100-200 KB instead of up to 3 MB) once they're made, and their WhatsApp/Facebook preview picture is a small JPEG (about 720 px, no camera data) that WhatsApp always shows; before, a big or iPhone HEIC photo could leave the preview blank. Works for every app version."],
   share_more_videos: ["Share pages: more videos", "A shared video's page on wanoafrica.com keeps the 'Watch on Wano' button on screen and shows six more popular Wano videos (only creators with a known birthday, 16+). Tapping one opens it in the app, or the store if Wano isn't installed. Works for every app version."],
+  nudity_check: ["Nudity check: look and list", "A detector on our own server looks at a frame every 4 seconds of every new video (up to 15), every photo, and new profile pictures, and reads captions, hashtags and bios for porn words and adult-site addresses; then it works back through older posts. What looks like nudity shows in Reported posts with what it saw. Nothing is hidden with only this switch on."],
+  nudity_hold: ["Nudity check: also hide", "Needs 'Nudity check: look and list'. A post the checker is sure about is hidden for review, like a post with 3 reports; a profile picture or bio it is sure about is hidden; someone with 2 posts hidden in 30 days can't post for 24 hours. It never deletes or bans: you decide in Reported posts. It makes mistakes (traditional dress, breastfeeding), so check what it hides."],
   photo_shrink: ["Photos: smaller uploads (app)", "App 2.3.67+: photos are made into a 1080 x 1350 JPEG on the phone before they're uploaded, instead of sending the phone's original (1 in 5 recent photos was over 2 MB). Faster and cheaper to post on mobile data, and fewer failed uploads on a weak signal. If the phone can't shrink a photo, the original is sent as before. Older apps ignore this."],
   studio_photos: ["Studio: photo posts", "Admin > Studio can make photo posts for house accounts, as well as videos: 1-10 photos, words up to 5,000 characters, a line under each photo and the language, like Posts in the app. Photos are cleaned as they're uploaded (no GPS or camera data). Nothing goes live until an admin approves it. Admin only: the app doesn't change."],
   upload_early: ["Faster posting (app)", "App 2.3.70+: a video starts compressing as soon as the post screen opens, while the person writes, so tapping Post goes straight to the upload. On mobile data the video is sent in 720p at 2.5 Mbps (instead of 1080p at 5 Mbps) in 5 MB pieces (instead of 16 MB), so a dropped signal loses less, and the post screen shows about how many MB it will use. On Wi-Fi: full quality as before. Check Speed > 'Tap Post → can leave the screen' and Failed uploads > Posting attempts. Older apps ignore this."],
@@ -434,6 +436,7 @@ const RENDER = {
   async moderation(main) {
     const rows = await api("GET", "/reports/admin/queue?limit=100");
     counts.moderation = rows.length; drawNav();
+    const avatarsCard = el("div", { class: "card", style: "display: none;" });
     main.replaceChildren(...head("Reported posts", "Held posts are hidden until you decide. Restore puts a post back; Remove deletes it."),
       el("div", { class: "card" }, rows.length ? el("table", {}, el("tbody", {}, ...rows.map((v) => {
         const thumb = safeUrl(v.thumbnail);
@@ -442,6 +445,7 @@ const RENDER = {
           el("td", { style: "width: 56px;" }, thumb ? el("img", { class: "thumb", src: thumb, alt: "", onerror: (e) => { e.target.style.visibility = "hidden"; } }) : el("div", { class: "thumb" })),
           el("td", {}, el("div", { text: v.title || "(no title)" }),
             el("div", { class: "small muted", text: `${v.reports} reports${cats ? ": " + cats : ""}` }),
+            v.auto ? el("div", { class: "small", style: "margin-top: 2px;", text: `Nudity check: ${v.auto.verdict === "strong" ? "looks like nudity" : "possible nudity"}${v.held_by === "nudity_check" ? " (hidden by the checker)" : ""} · ${(v.auto.found || []).map((f) => f.term ? `words: "${f.term}"` : `${f.label.toLowerCase().replace(/_/g, " ")} ${Math.round(f.score * 100)}%`).join(", ")}` }) : null,
             el("div", { class: "row small", style: "margin-top: 4px;" },
               v.state === "held" ? el("span", { class: "pill amber", text: "Hidden" }) : el("span", { class: "pill grey", text: `${v.flags} flags` }),
               el("a", { href: postLink(v.id), target: "_blank", rel: "noopener noreferrer", text: "Open post" }),
@@ -449,7 +453,25 @@ const RENDER = {
           el("td", { style: "text-align: right; white-space: nowrap;" },
             el("button", { class: "btn secondary small", text: "Restore", onclick: (e) => moderate(e.target, v, "restore", main) }), " ",
             el("button", { class: "btn ghost-danger small", text: "Remove", onclick: (e) => moderate(e.target, v, "remove", main) })));
-      }))) : el("div", { class: "empty", text: "Nothing reported." })));
+      }))) : el("div", { class: "empty", text: "Nothing reported." })),
+      avatarsCard);
+    const n = await api("GET", "/admin/nudity-check").catch(() => null);
+    if (!n || !n.avatars.length) return;
+    const decideAvatar = async (btn, a, action) => {
+      if (await act(btn, () => api("POST", `/admin/nudity-check/avatars/${encodeURIComponent(a.user_id)}`, { action }),
+        action === "restore" ? "Restored" : "Kept hidden")) RENDER.moderation(main);
+    };
+    const what = (a) => a.kind === "bio" ? (a.hidden ? "Bio hidden" : "Bio still showing") :
+      a.kind === "limit" ? "Posting paused 24 hours (repeat nudity)" : (a.hidden ? "Profile picture hidden (plain avatar shown)" : "Profile picture still showing");
+    avatarsCard.replaceChildren(el("h3", { text: "Accounts flagged by the nudity check" }),
+      el("table", {}, el("tbody", {}, ...n.avatars.map((a) => el("tr", {},
+        el("td", {}, el("div", { text: what(a) }),
+          el("div", { class: "small muted", text: `${a.verdict === "strong" ? "looks like porn or nudity" : "possible"} · ${(a.found || []).map((f) => f.term ? `"${f.term}"` : `${f.label.toLowerCase().replace(/_/g, " ")} ${Math.round(f.score * 100)}%`).join(", ")}` }),
+          el("a", { href: "#creators", onclick: (e) => { e.preventDefault(); openCreator(a.user_id); }, text: "Open account" })),
+        el("td", { style: "text-align: right; white-space: nowrap;" },
+          el("button", { class: "btn secondary small", text: a.kind === "limit" ? "Lift pause" : "Restore", onclick: (e) => decideAvatar(e.target, a, "restore") }), " ",
+          el("button", { class: "btn ghost-danger small", text: "Keep hidden", onclick: (e) => decideAvatar(e.target, a, "keep") })))))));
+    avatarsCard.style.display = "";
   },
 
   async messagereports(main) {

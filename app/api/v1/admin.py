@@ -820,6 +820,30 @@ async def flyer_report(fid: str, days: int = Query(30, ge=1, le=365), admin: str
     return await flyers_svc.report(get_database(), fid[:40], days)
 
 
+@router.get("/nudity-check")
+async def nudity_check_summary(admin: str = Depends(require_admin)):
+    """Automatic nudity check: counts, and profile pictures waiting for a decision."""
+    from app.services import nudity_check
+    return await nudity_check.summary(get_database())
+
+
+class AvatarDecision(BaseModel):
+    action: Literal["restore", "keep"]
+
+
+@router.post("/nudity-check/avatars/{user_id}")
+async def nudity_check_avatar(user_id: str, body: AvatarDecision, admin: str = Depends(require_admin)):
+    """restore: put a hidden profile picture back. keep: keep (or make) it hidden."""
+    from bson import ObjectId as _Oid
+    if not _Oid.is_valid(user_id):
+        raise HTTPException(status_code=400, detail="Invalid user ID")
+    from app.services import nudity_check
+    db = get_database()
+    out = await nudity_check.decide_avatar(db, user_id, body.action)
+    await admin_log.record(db, admin, "nudity_avatar_" + body.action, {"user_id": user_id})
+    return out
+
+
 @router.get("/photo-checks")
 async def photo_checks_summary(days: int = Query(7, ge=1, le=60), admin: str = Depends(require_admin)):
     """Photo posts the rules would refuse (more than 10 photos, or stored elsewhere): counted, not refused."""
