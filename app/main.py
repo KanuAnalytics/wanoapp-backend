@@ -94,6 +94,8 @@ async def lifespan(app: FastAPI):
     await connect_to_mongo()
     # Ensure indexes on the shared connection (no second client to leak)
     await ensure_indexes(get_database())
+    from app.services import show_me as _show_me
+    await _show_me.ensure_indexes(get_database())  # Show me requests ("show_me" switch)
     await metrics_buffer.start()  # Start the metrics buffer
     from app.services.tv_release import release_worker
     release_worker.start()

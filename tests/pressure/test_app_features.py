@@ -14,7 +14,7 @@ KEYS = {"points", "boost", "earnings", "replies", "challenges", "sounds", "city"
         "safe_ban", "warnings", "staff_view", "staff_quiet", "mod_tools", "reserved_names", "wano_team", "whats_new_plus",
         "attention_cap", "challenge_plus", "quick_launch", "push_ask", "comeback", "wa_share", "birthday_needed", "birthday_required", "birthday_unknown_teen", "recombee_detail", "tv_info", "tv_data_saver", "tv_parts", "tv_clip_it", "tv_story", "music_import", "paid_creators", "paid_spread", "post_writing",
         "photo_clean", "share_photo_small", "share_more_videos", "nudity_check", "nudity_hold", "photo_shrink", "studio_photos", "upload_early", "post_offline", "flyer_priority",
-        "status_share", "guest_first"}
+        "status_share", "guest_first", "show_me", "find_friends", "status_link", "fast_open"}
 
 
 async def _features(client):

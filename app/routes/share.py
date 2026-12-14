@@ -364,7 +364,7 @@ background:linear-gradient(transparent,rgba(0,0,0,.8));overflow:hidden;display:-
 _UA: contextvars.ContextVar[str] = contextvars.ContextVar("share_ua", default="")
 # Where the link was sent from: "wa" (the app's WhatsApp button) or "".
 _SRC: contextvars.ContextVar[str] = contextvars.ContextVar("share_src", default="")
-_KIND = {"v": "video", "u": "profile", "tv": "tv"}
+_KIND = {"v": "video", "u": "profile", "tv": "tv", "ask": "ask", "invite": "invite"}
 
 
 def _platform() -> str:
@@ -391,6 +391,9 @@ def _store_links(path: str):
             ref += "&utm_content=wa"
         if _OPEN["on"] and re.fullmatch(r"(v|u|tv)/[0-9a-f]{24}", path or ""):
             ref += "&wano_path=" + quote(path, safe="")
+        m = re.fullmatch(r"invite/([A-Za-z0-9]{4,20})", path or "")
+        if m:
+            ref += "&wano_invite=" + m.group(1)
         android += ("&" if "?" in android else "?") + "referrer=" + quote(ref, safe="")
     return ios, android
 
@@ -837,6 +840,97 @@ def _gone(what: str) -> Response:
     r.body = r.body.replace(b"This post isn't available", f"This {what} isn't available".encode())
     r.headers["content-length"] = str(len(r.body))
     return r
+
+
+# ------------------------------------------------------------------ Show me asks
+def _ask_who(request: Request) -> str:
+    from app.api.v1.auth import _request_ip
+    return f"{_request_ip(request) or ''}|{request.headers.get('user-agent', '')[:200]}"
+
+
+@router.api_route("/ask/{rid}", methods=["GET", "HEAD"], include_in_schema=False)
+async def ask_page(rid: str, request: Request, voted: str = ""):
+    """A Show me request shared to WhatsApp: what was asked, how many are
+    waiting, a "Me too" button (no account, no scripts) and Get Wano App.
+    Never a name or a face: asks don't say who asked."""
+    _UA.set(request.headers.get("user-agent", "")[:300])
+    from app.services import show_me
+    db = get_database()
+    if not ObjectId.is_valid(rid) or not await show_me.on(db):
+        return _gone("request")
+    try:
+        r = await show_me.public_get(db, rid)
+    except Exception:
+        return _gone("request")
+    url = f"{_base()}/ask/{rid}"
+    text = _clean(r["text"], 200)
+    waiting = r["waiting"]
+    title = f"Show me {r['to']}: {text}" if r["to"] != "a creator" else f"Show me: {text}"
+    if r["answers"]:
+        sub, button = "It's been filmed. Watch it on Wano.", ""
+    elif not r["open"]:
+        sub, button = "This request has closed.", ""
+    else:
+        sub = f"{waiting} {'person wants' if waiting == 1 else 'people want'} to see this."
+        button = ('<p style="margin-top:14px;color:#3AB586;font-weight:600">You\'re in. Get Wano to be told when it\'s filmed.</p>'
+                  if voted == "1" else
+                  f'<form method="post" action="/ask/{_e(rid)}/vote" style="margin-top:16px">'
+                  '<button style="width:100%;padding:14px;border:0;border-radius:10px;background:#fff;color:#0b0b0d;'
+                  'font-weight:700;font-size:16px">Me too</button></form>')
+    body = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{_e(title)}</title>
+<meta name="robots" content="noindex, nofollow">
+<meta property="og:site_name" content="Wano"><meta property="og:url" content="{_e(url)}">
+<meta property="og:title" content="{_e(title)}"><meta property="og:description" content="{_e(sub)} Get Wano App to be told when it's filmed.">
+<meta property="og:type" content="website">
+{_smart_banner(url)}
+<style>{_STYLE}</style></head>
+<body><main style="text-align:center;padding-top:40px">
+<div style="font-weight:900;letter-spacing:2px;color:#F5C542">WANO</div>
+<p style="margin-top:18px;font-size:13px;text-transform:uppercase;letter-spacing:1px">Show me {_e(r['to']) if r['to'] != 'a creator' else ''}</p>
+<h1 style="font-size:24px">\u201c{_e(text)}\u201d</h1>
+<p>{_e(sub)}</p>
+{button}
+<p class="get">Get told the moment it's filmed</p>
+{_cta(None, f"ask/{rid}")}</main></body></html>"""
+    h = _headers(cache="no-store", noindex=True, frameable=False)
+    h["Content-Security-Policy"] = h["Content-Security-Policy"].replace("form-action 'none'", "form-action 'self'")
+    return Response(body, media_type="text/html; charset=utf-8", headers=h)
+
+
+@router.post("/ask/{rid}/vote", include_in_schema=False)
+async def ask_vote(rid: str, request: Request):
+    from app.services import show_me
+    db = get_database()
+    if ObjectId.is_valid(rid) and await show_me.on(db):
+        try:
+            import hashlib
+            await show_me.web_vote(db, rid, hashlib.sha256(_ask_who(request).encode()).hexdigest()[:40])
+        except Exception:
+            pass
+    return RedirectResponse(f"/ask/{rid}?voted=1" if ObjectId.is_valid(rid) else "/app", status_code=303)
+
+
+@router.api_route("/invite/{code}", methods=["GET", "HEAD"], include_in_schema=False)
+async def invite_page(code: str, request: Request):
+    """An invite link from Find friends. Names the inviter only if they're 16+
+    with a known birthday; the Play Store link carries the code so the app can
+    credit the invite after sign-up."""
+    _UA.set(request.headers.get("user-agent", "")[:300])
+    from app.services import find_friends, guest_safe
+    db = get_database()
+    if not re.fullmatch(r"[A-Za-z0-9]{4,20}", code or "") or not await __import__(
+            "app.services.creator_push", fromlist=["on"]).on(db, find_friends.SWITCH):
+        return _gone("invite")
+    u = await db.users.find_one({"invite_code": code}, {"display_name": 1, "username": 1, "date_of_birth": 1,
+                                                        "is_active": 1, "is_banned": 1, "deleted_at": 1})
+    name = _clean((u or {}).get("display_name") or (u or {}).get("username"), 60) if guest_safe.public_ok(u) else ""
+    heading = f"{name} invited you to Wano" if name else "You're invited to Wano"
+    return _simple_page(title=heading, description="African videos from home and abroad. Free.", image=None,
+                        url=f"{_base()}/invite/{code}", path=f"invite/{code}", heading=heading,
+                        sub="Watch, post and share African videos. Free on Play Store & App Store.",
+                        cache="no-store")
 
 
 @router.api_route("/u/{user_id}", methods=["GET", "HEAD"], include_in_schema=False)

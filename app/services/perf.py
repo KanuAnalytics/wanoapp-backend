@@ -28,7 +28,13 @@ from typing import Dict, List, Optional
 from pymongo import UpdateOne
 
 METRICS = ("first_video", "video_start", "stall", "feed_load", "swipe_lag", "post_wait",
-           "first_video_new", "first_video_guest", "first_video_member")
+           "first_video_new", "first_video_guest", "first_video_member",
+           # App 2.3.75: "app open to first video" in three parts.
+           "open_load", "open_feed", "open_video")
+# App 2.3.75: which server sent the video (Nigeria is slow: is it one host?).
+# A timing with a host is also counted as "<metric>@<host>".
+HOSTS = ("cf_stream", "cf_r2", "do_cdn", "other")
+HOST_METRICS = ("first_video", "video_start", "stall", "open_video")
 NETS = ("wifi", "cellular", "unknown")
 # Bucket upper edges in ms; the last bucket is everything above.
 EDGES = (100, 250, 500, 750, 1000, 1500, 2000, 3000, 5000, 8000, 13000, 20000, 40000)
@@ -97,12 +103,16 @@ async def record(db, events: List[dict], tz: Optional[str], net: str, now: Optio
             continue
         if not (0 <= ms <= MAX_MS):
             continue
-        ops.append(UpdateOne(
-            {"_id": f"{day}:{country}:{net}:{name}"},
-            {"$inc": {"count": 1, "sum": int(ms), f"b.{bucket(ms)}": 1},
-             "$setOnInsert": {"day": now.replace(hour=0, minute=0, second=0, microsecond=0),
-                              "country": country, "net": net, "metric": name}},
-            upsert=True))
+        names = [name]
+        if e.get("host") in HOSTS and name in HOST_METRICS:
+            names.append(f"{name}@{e['host']}")
+        for metric in names:
+            ops.append(UpdateOne(
+                {"_id": f"{day}:{country}:{net}:{metric}"},
+                {"$inc": {"count": 1, "sum": int(ms), f"b.{bucket(ms)}": 1},
+                 "$setOnInsert": {"day": now.replace(hour=0, minute=0, second=0, microsecond=0),
+                                  "country": country, "net": net, "metric": metric}},
+                upsert=True))
     if ops:
         await db.perf_daily.bulk_write(ops, ordered=False)
     return len(ops)

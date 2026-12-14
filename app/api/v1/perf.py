@@ -19,8 +19,11 @@ _hits: dict = {}
 class Event(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Literal["first_video", "video_start", "stall", "feed_load", "swipe_lag", "post_wait",
-                  "first_video_new", "first_video_guest", "first_video_member"]
+                  "first_video_new", "first_video_guest", "first_video_member",
+                  "open_load", "open_feed", "open_video"]
     ms: Union[StrictInt, StrictFloat] = Field(ge=0, le=perf.MAX_MS)
+    # App 2.3.75: which server sent the video (see perf.HOSTS).
+    host: Optional[Literal["cf_stream", "cf_r2", "do_cdn", "other"]] = None
 
 
 class Batch(BaseModel):

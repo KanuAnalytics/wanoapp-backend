@@ -17,7 +17,9 @@ NEEDS = {"boost": "points", "earnings": "points", "tv_play": "tv_series",
          # Comment safety; without it they'd show "Couldn't load comments".
          "comment_plus": "comment_guard",
          # Warnings and the in-app staff tools sit on safe moderation.
-         "warnings": "safe_ban", "mod_tools": "safe_ban"}
+         "warnings": "safe_ban", "mod_tools": "safe_ban",
+         # The Status link rides on Post to Status (app 2.3.75).
+         "status_link": "status_share"}
 
 _lock = asyncio.Lock()
 
