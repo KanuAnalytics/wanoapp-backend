@@ -97,7 +97,7 @@ def _base() -> str:
 
 async def _refresh_brand() -> bool:
     import time
-    if time.monotonic() - _BRAND["at"] > 60:
+    if not _BRAND["at"] or time.monotonic() - _BRAND["at"] > 60:
         try:
             from app.services import creator_push
             _BRAND["on"] = await creator_push.on(get_database(), "brand_links")
@@ -451,7 +451,8 @@ async def _more_posts(db, exclude: str) -> list:
     (guest_safe.public_ok: a known birthday, 16+). Cached for everyone."""
     import time
     from datetime import datetime, timedelta
-    if time.monotonic() - _MORE_CACHE["at"] > MORE_CACHE_SECONDS:
+    # at == 0: never filled (time.monotonic() can be under 10 minutes on a fresh server).
+    if not _MORE_CACHE["at"] or time.monotonic() - _MORE_CACHE["at"] > MORE_CACHE_SECONDS:
         from app.services import guest_safe
         from app.services.public_site import _visible_post, masked
         since = datetime.utcnow() - timedelta(days=21)

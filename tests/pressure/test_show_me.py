@@ -307,3 +307,19 @@ async def test_sm17_perf_hosts_and_open_parts(client, db):
     assert "feed_load@do_cdn" not in metrics
     bad = await client.post("/api/v1/perf", json={"events": [{"name": "video_start", "ms": 1, "host": "evil.com"}]})
     assert bad.status_code == 422
+
+
+async def test_sm18_answer_line_in_feeds_only_with_switch(client, db):
+    c, ch = await _person(db, area=KUMI)
+    _, ah = await _person(db, area=KAMPALA)
+    await _on(db)
+    rid = (await _ask(client, ah, place_id=KUMI, show_name=True)).json()["id"]
+    vid = await make_video(db, c)
+    await client.post(f"{S}/requests/{rid}/answer", json={"video_id": vid}, headers=ch)
+    _, viewer = await _person(db)
+    feed = (await client.get("/api/v1/feed/", params={"user_id": c}, headers=viewer)).json()
+    item = [v for v in feed if v["id"] == vid][0]
+    assert item["show_me"]["asked_from"] == "Kampala" and item["show_me"]["waiting"] == 1
+    await db.config.insert_one({"features": {"show_me": False}})
+    feed = (await client.get("/api/v1/feed/", params={"user_id": c}, headers=viewer)).json()
+    assert [v for v in feed if v["id"] == vid][0]["show_me"] is None
