@@ -364,7 +364,7 @@ background:linear-gradient(transparent,rgba(0,0,0,.8));overflow:hidden;display:-
 _UA: contextvars.ContextVar[str] = contextvars.ContextVar("share_ua", default="")
 # Where the link was sent from: "wa" (the app's WhatsApp button) or "".
 _SRC: contextvars.ContextVar[str] = contextvars.ContextVar("share_src", default="")
-_KIND = {"v": "video", "u": "profile", "tv": "tv", "ask": "ask", "invite": "invite"}
+_KIND = {"v": "video", "u": "profile", "tv": "tv", "ask": "ask", "invite": "invite", "g": "group"}
 
 
 def _platform() -> str:
@@ -931,6 +931,53 @@ async def invite_page(code: str, request: Request):
                         url=f"{_base()}/invite/{code}", path=f"invite/{code}", heading=heading,
                         sub="Watch, post and share African videos. Free on Play Store & App Store.",
                         cache="no-store")
+
+
+@router.api_route("/g/{code}", methods=["GET", "HEAD"], include_in_schema=False)
+async def group_page(code: str, request: Request):
+    """A group's invite link on WhatsApp: name, size, the owner's welcome and
+    this week's shared Wano posts. Never messages, never a member list."""
+    _UA.set(request.headers.get("user-agent", "")[:300])
+    from app.services import creator_push, groups
+    db = get_database()
+    if not re.fullmatch(r"[a-z0-9]{6,20}", code or "") or not await creator_push.on(db, groups.SWITCH):
+        return _gone("group")
+    g = await groups.public(db, code)
+    if not g:
+        return _gone("group")
+    url = f"{_base()}/g/{code}"
+    name = _clean(g["name"], 60)
+    where = g["place"]["label"] if g.get("place") else ""
+    size = f"{g['members']} member" + ("" if g["members"] == 1 else "s") + (f" \u00b7 {where}" if where else "")
+    welcome = ""
+    if g.get("about"):
+        who = f'<b style="color:#F5C542">{_e(_clean(g["admin"], 40))}</b> <span style="color:#8d8d96">welcome</span><br>' if g.get("admin") else ""
+        welcome = f'<div style="margin:18px 0 0;padding:14px;border-radius:14px;background:#1b1b20;text-align:left">{who}{_e(_clean(g["about"], 500))}</div>'
+    reel = ""
+    if g.get("reel"):
+        tiles = "".join(f'<a href="{_e(_base())}/v/{_e(r["id"])}">'
+                        + (f'<img src="{_e(_safe_https(r.get("thumbnail")) or "")}" alt="" loading="lazy">' if _safe_https(r.get("thumbnail")) else "")
+                        + f'<span>{_e(_clean(r.get("title"), 60))}</span></a>' for r in g["reel"])
+        reel = f'<div class="more"><h2 style="text-align:left">Filmed by members this week</h2><div class="grid">{tiles}</div></div>'
+    body = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{_e(name)} on Wano</title>
+<meta name="robots" content="noindex, nofollow">
+<meta property="og:site_name" content="Wano"><meta property="og:url" content="{_e(url)}">
+<meta property="og:title" content="{_e(name)}"><meta property="og:description" content="{_e(size)}. Join on Wano.">
+<meta property="og:type" content="website">
+{_smart_banner(url)}
+<style>{_STYLE}</style></head>
+<body><main style="text-align:center;padding-top:28px">
+<div style="font-weight:900;letter-spacing:2px;color:#F5C542">WANO</div>
+<h1 style="font-size:26px;margin-top:14px">{_e(name)}{' <span style="font-size:12px;color:#3AB586">VERIFIED BY WANO</span>' if g.get("verified") else ''}</h1>
+<p>{_e(size)}</p>
+{welcome}{reel}
+<p style="margin-top:16px;color:#d6d6dc">Phone number stays private \u00b7 scam shield on</p>
+<div class="stick">{_cta(None, f"g/{code}")}<p class="get">Free on Play Store &amp; App Store \u00b7 for people 18 and over</p></div>
+</main></body></html>"""
+    return Response(body, media_type="text/html; charset=utf-8",
+                    headers=_headers(cache="no-store", noindex=True, frameable=False))
 
 
 @router.api_route("/u/{user_id}", methods=["GET", "HEAD"], include_in_schema=False)

@@ -59,6 +59,8 @@ from app.api.v1.show_me import router as show_me_router  # noqa: E402
 api_router.include_router(show_me_router, prefix="/show-me", tags=["show-me"])
 from app.api.v1.find_friends import router as find_friends_router  # noqa: E402
 api_router.include_router(find_friends_router, prefix="/find-friends", tags=["find-friends"])
+from app.api.v1.groups import router as groups_router  # noqa: E402
+api_router.include_router(groups_router, prefix="/groups", tags=["groups"])
 api_router.include_router(feed_router, prefix="/feed", tags=["feed"])
 api_router.include_router(metrics_router, prefix="/metrics", tags=["metrics"])
 api_router.include_router(reports_router, prefix="/reports", tags=["reports"])
