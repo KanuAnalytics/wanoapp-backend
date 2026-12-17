@@ -286,3 +286,25 @@ async def test_NC16_repeat_poster_paused_then_lifted(client, db, fake, rb):
     # A person's own limit is never touched by the checker.
     d, _ = await make_user(db, mod_state={"state": "limited", "reason": "spam", "until": datetime.utcnow() + timedelta(days=3)})
     assert await nudity_check._maybe_limit(db, ObjectId(d)) is False
+
+
+async def test_nc17_admin_queue_lets_staff_watch_hidden_posts(client, db):
+    from tests.pressure.conftest import make_user, make_video
+    from bson import ObjectId
+    owner, _ = await make_user(db)
+    vid = await make_video(db, owner, privacy="private", moderation={"state": "held", "flags": 3},
+                           remoteUrl_CF="https://customer-abc123.cloudflarestream.com/0123456789abcdef0123456789abcdef/manifest/video.m3u8",
+                           duration=20)
+    photo = await make_video(db, owner, moderation={"state": "held"}, remoteUrl_CF=None, remoteUrl=None,
+                             images=["https://cdn.example.com/p1.jpg", "javascript:alert(1)"])
+    mp4 = await make_video(db, owner, moderation={"state": "held"}, remoteUrl_CF=None,
+                           remoteUrl="https://wano.lon1.cdn.digitaloceanspaces.com/v/a.mp4")
+    _, adm = await make_user(db, user_type="admin")
+    rows = {r["id"]: r for r in (await client.get("/api/v1/reports/admin/queue", headers=adm)).json()}
+    m = rows[vid]["media"]
+    assert m["watch"] == "https://customer-abc123.cloudflarestream.com/0123456789abcdef0123456789abcdef/iframe"
+    assert m["frames"] and all("/thumbnails/" in u for u in m["frames"])
+    assert rows[photo]["media"]["images"] == ["https://cdn.example.com/p1.jpg"]
+    assert rows[mp4]["media"]["mp4"].endswith("a.mp4")
+    _, nobody = await make_user(db)
+    assert (await client.get("/api/v1/reports/admin/queue", headers=nobody)).status_code == 403

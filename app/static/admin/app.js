@@ -453,7 +453,8 @@ const RENDER = {
             v.auto ? el("div", { class: "small", style: "margin-top: 2px;", text: `Nudity check: ${v.auto.verdict === "strong" ? "looks like nudity" : "possible nudity"}${v.held_by === "nudity_check" ? " (hidden by the checker)" : ""} · ${(v.auto.found || []).map((f) => f.term ? `words: "${f.term}"` : `${f.label.toLowerCase().replace(/_/g, " ")} ${Math.round(f.score * 100)}%`).join(", ")}` }) : null,
             el("div", { class: "row small", style: "margin-top: 4px;" },
               v.state === "held" ? el("span", { class: "pill amber", text: "Hidden" }) : el("span", { class: "pill grey", text: `${v.flags} flags` }),
-              el("a", { href: postLink(v.id), target: "_blank", rel: "noopener noreferrer", text: "Open post" }),
+              watchButton(v),
+              el("a", { href: postLink(v.id), target: "_blank", rel: "noopener noreferrer", text: "Public page", title: "Hidden posts don't show on the public page" }),
               v.creator_id ? el("a", { href: "#creators", onclick: (e) => { e.preventDefault(); openCreator(v.creator_id); }, text: "Creator" }) : null)),
           el("td", { style: "text-align: right; white-space: nowrap;" },
             el("button", { class: "btn secondary small", text: "Restore", onclick: (e) => moderate(e.target, v, "restore", main) }), " ",
@@ -2277,6 +2278,32 @@ function lastMonth() {
   return d.toISOString().slice(0, 7);
 }
 function postLink(id) { return "https://wanoafrica.com/v/" + encodeURIComponent(id); }
+
+// Watch a reported or hidden post inside Admin (the public page refuses hidden
+// posts). Photos and stills show in a panel; a video file plays in the panel;
+// a Cloudflare video opens in Cloudflare's own player in a new tab.
+function watchButton(v) {
+  const m = v.media || {};
+  const has = m.mp4 || m.watch || (m.images || []).length || (m.frames || []).length;
+  if (!has) return null;
+  return el("button", { class: "btn secondary small", text: "Watch", onclick: () => showMedia(v) });
+}
+function showMedia(v) {
+  const m = v.media || {};
+  const close = () => box.remove();
+  const pics = [...(m.images || []), ...(m.frames || [])].map(safeUrl).filter(Boolean);
+  const mp4 = safeUrl(m.mp4);
+  const watch = safeUrl(m.watch);
+  const box = el("div", { style: "position: fixed; inset: 0; background: rgba(0,0,0,0.75); z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 16px;", onclick: (e) => { if (e.target === box) close(); } },
+    el("div", { class: "card", style: "max-width: 900px; width: 100%; max-height: 90vh; overflow: auto;" },
+      el("div", { class: "row space" }, el("strong", { text: v.title || "(no title)" }), el("button", { class: "btn secondary small", text: "Close", onclick: close })),
+      mp4 ? el("video", { src: mp4, controls: true, autoplay: true, playsinline: true, style: "width: 100%; max-height: 60vh; background: #000; margin-top: 8px;" }) : null,
+      watch ? el("p", { class: "small", style: "margin-top: 8px;" }, el("a", { href: watch, target: "_blank", rel: "noopener noreferrer", class: "btn small", text: "Play the video (Cloudflare player, new tab)" })) : null,
+      pics.length ? el("p", { class: "small muted", style: "margin-top: 8px;", text: (m.images || []).length ? "Photos and stills" : "Stills through the video" }) : null,
+      pics.length ? el("div", { style: "display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px;" },
+        ...pics.map((u) => el("a", { href: u, target: "_blank", rel: "noopener noreferrer" }, el("img", { src: u, alt: "", loading: "lazy", style: "width: 100%; border-radius: 6px; background: #111;" })))) : null));
+  document.body.appendChild(box);
+}
 function openCreator(q) { current = "creators"; drawNav(); RENDER.creators($("main"), q); }
 
 const METHOD = { mobile_money: "Mobile money", pix: "Pix", bank: "Bank" };

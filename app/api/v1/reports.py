@@ -408,6 +408,32 @@ class ModerationItem(BaseModel):
     # What the automatic nudity check saw (app/services/nudity_check.py), if anything.
     auto: Optional[dict] = None
     held_by: Optional[str] = None
+    # Dec 2026: so staff can watch a hidden post in Admin (the public page
+    # refuses hidden posts). {"watch": Cloudflare player page, "mp4": direct
+    # file, "images": photos, "frames": stills through the video}.
+    media: Optional[dict] = None
+
+
+def _media(d: dict) -> dict:
+    from app.routes.share import _player_url, _stream
+    from app.services import nudity_check
+    out: dict = {}
+    host, uid = _stream(d)
+    if uid:
+        out["watch"] = _player_url(host, uid)
+    for f in ("remoteUrl", "remoteUrl_CF"):
+        u = d.get(f)
+        if isinstance(u, str) and u.startswith("https://") and u.split("?")[0].lower().endswith(".mp4"):
+            out["mp4"] = u
+            break
+    imgs = d.get("images")
+    if isinstance(imgs, list):
+        out["images"] = [u for u in imgs[:10] if isinstance(u, str) and u.startswith("https://")]
+    try:
+        out["frames"] = [u for u in nudity_check.frame_urls(d) if "/thumbnails/" in u][:8]
+    except Exception:
+        out["frames"] = []
+    return out
 
 
 class Decision(BaseModel):
@@ -426,7 +452,8 @@ async def moderation_queue(
                                     {"moderation.auto.verdict": {"$in": ["strong", "possible"]},
                                      "moderation.state": {"$nin": [moderation.CLEARED, moderation.REMOVED]}}]}
     docs = await db.videos.find(q, {"title": 1, "urls.thumbnail": 1, "creator_id": 1, "created_at": 1,
-                                    "moderation": 1}).limit(1000).to_list(1000)
+                                    "moderation": 1, "remoteUrl": 1, "remoteUrl_CF": 1, "stream_uid": 1,
+                                    "images": 1, "duration": 1, "metadata.duration": 1}).limit(1000).to_list(1000)
 
     def key(d):
         m = d.get("moderation") or {}
@@ -456,6 +483,7 @@ async def moderation_queue(
             auto=({"verdict": m["auto"].get("verdict"), "found": (m["auto"].get("found") or [])[:5]}
                   if isinstance(m.get("auto"), dict) and m["auto"].get("verdict") in ("strong", "possible") else None),
             held_by=m.get("held_by") if isinstance(m.get("held_by"), str) else None,
+            media=_media(d),
         ))
     return out
 
