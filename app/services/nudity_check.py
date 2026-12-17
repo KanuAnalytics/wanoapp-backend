@@ -82,10 +82,15 @@ ADULT_SITES = re.compile(r"\b(?:pornhub|xvideos|xnxx|xhamster|redtube|youporn|br
 # What the detector names, and how sure it must be. STRONG = held (with the hold
 # switch); MEDIUM twice, or once very sure, is also strong; anything else listed
 # here above POSSIBLE is only shown to admins.
-STRONG = {"FEMALE_GENITALIA_EXPOSED": 0.5, "MALE_GENITALIA_EXPOSED": 0.5, "ANUS_EXPOSED": 0.5}
-MEDIUM = {"FEMALE_BREAST_EXPOSED": 0.6, "BUTTOCKS_EXPOSED": 0.6}
-VERY_SURE = 0.8
-POSSIBLE = 0.35
+#
+# Dec 17 2026 (v2): stricter after the first days. Most flags were 0.35-0.5 on
+# one still (dark clothes, dancing, babies): not shown any more. A video needs
+# the same kind of thing on 2+ stills, or one very sure still, to count as
+# sure. Photos (one picture) need the very sure score.
+STRONG = {"FEMALE_GENITALIA_EXPOSED": 0.65, "MALE_GENITALIA_EXPOSED": 0.65, "ANUS_EXPOSED": 0.65}
+MEDIUM = {"FEMALE_BREAST_EXPOSED": 0.7, "BUTTOCKS_EXPOSED": 0.75}
+VERY_SURE = 0.88
+POSSIBLE = 0.5
 WATCHED = set(STRONG) | set(MEDIUM)
 
 STREAM_HOST_SUFFIX = ".cloudflarestream.com"
@@ -97,22 +102,23 @@ STREAM_HOSTS = {"videodelivery.net"}
 def verdict(found: List[List[dict]]) -> Tuple[str, List[dict]]:
     """found = one list of detections per picture. Returns ("strong" |
     "possible" | "clean", the detections worth showing an admin)."""
-    shown, strong, medium_frames = [], False, 0
+    shown, strong, strong_frames, medium_frames = [], False, 0, 0
     for i, dets in enumerate(found):
-        medium_here = False
+        strong_here = medium_here = False
         for d in dets or []:
             label, score = d.get("class"), float(d.get("score") or 0)
             if label not in WATCHED or score < POSSIBLE:
                 continue
             shown.append({"label": label, "score": round(score, 2), "picture": i})
             if label in STRONG and score >= STRONG[label]:
-                strong = True
+                strong_here = True
             if label in MEDIUM and score >= MEDIUM[label]:
                 medium_here = True
-                if score >= VERY_SURE:
-                    strong = True
+            if score >= VERY_SURE:
+                strong = True
+        strong_frames += 1 if strong_here else 0
         medium_frames += 1 if medium_here else 0
-    if strong or medium_frames >= 2:
+    if strong or strong_frames >= 2 or medium_frames >= 3:
         return "strong", shown
     return ("possible" if shown else "clean"), shown
 
@@ -339,7 +345,7 @@ async def check_video(db, video: dict, hold_on: bool, words: Optional[dict] = No
     auto = {"verdict": v, "found": shown[:12], "at": _now(), "model": MODEL, "v": VERSION}
     await db.videos.update_one({"_id": video["_id"]}, {"$set": {"moderation.auto": auto}})
     held = False
-    if v == "strong" and hold_on:
+    if v == "strong" and hold_on and not await _staff(db, video.get("creator_id")):
         from app.services import moderation
         mod = video.get("moderation") or {}
         if mod.get("state") not in (moderation.CLEARED, moderation.REMOVED):   # a person already decided
@@ -353,10 +359,20 @@ async def check_video(db, video: dict, hold_on: bool, words: Optional[dict] = No
     return v
 
 
+async def _staff(db, uid) -> bool:
+    """Wano's own and staff accounts are listed for review but never hidden or
+    paused automatically (the checker paused @WanoTeam on 15 Dec)."""
+    if not isinstance(uid, ObjectId):
+        return False
+    from app.services import staff
+    u = await db.users.find_one({"_id": uid}, {"user_type": 1, "staff_role": 1})
+    return staff.is_staff(u)
+
+
 async def _maybe_limit(db, creator_id) -> bool:
     """REPEAT posts hidden by the checker in 30 days: no posting for LIMIT_HOURS.
     Never touches an account already limited or frozen by a person."""
-    if not isinstance(creator_id, ObjectId):
+    if not isinstance(creator_id, ObjectId) or await _staff(db, creator_id):
         return False
     since = datetime.now(timezone.utc) - timedelta(days=30)
     n = await db.videos.count_documents({"creator_id": creator_id, "moderation.held_by": "nudity_check",
@@ -522,12 +538,57 @@ async def decide_avatar(db, user_id: str, action: str) -> dict:
     return {"user_id": user_id, "action": action}
 
 
+RESCORE_MARK = "nudity_rescore_v2"
+
+
+def _rescored(found: list) -> Tuple[str, list]:
+    """The verdict the current rules give to what was saved under older ones."""
+    pics: dict = {}
+    terms = [f for f in found or [] if isinstance(f, dict) and f.get("term")]
+    for f in found or []:
+        if isinstance(f, dict) and not f.get("term") and isinstance(f.get("picture"), int):
+            pics.setdefault(f["picture"], []).append({"class": f.get("label"), "score": f.get("score")})
+    v, shown = verdict([pics[i] for i in sorted(pics)])
+    if terms:                                  # words in captions or bios keep their own verdict
+        return ("strong" if any(t.get("score", 0) >= 1 for t in terms) else worst(v, "possible")), shown + terms
+    return v, shown
+
+
+async def rescore_once(db) -> int:
+    """Once: re-judge everything already checked with the stricter rules, so
+    the Reported posts list drops the weak flags. Never hides anything."""
+    if await db.config.find_one({"_id": RESCORE_MARK}):
+        return 0
+    n = 0
+    async for v in db.videos.find({"moderation.auto.verdict": {"$in": ["strong", "possible"]}},
+                                  {"moderation.auto": 1}):
+        auto = (v.get("moderation") or {}).get("auto") or {}
+        nv, shown = _rescored(auto.get("found") or [])
+        if nv != auto.get("verdict"):
+            await db.videos.update_one({"_id": v["_id"]}, {"$set": {"moderation.auto.verdict": nv,
+                                                                    "moderation.auto.found": shown[:12],
+                                                                    "moderation.auto.rescored": True}})
+            n += 1
+    async for c in db.nudity_checks.find({"verdict": {"$in": ["strong", "possible"]}, "kind": {"$in": ["avatar", "video"]}},
+                                         {"found": 1, "verdict": 1}):
+        nv, _ = _rescored(c.get("found") or [])
+        if nv != c.get("verdict"):
+            await db.nudity_checks.update_one({"_id": c["_id"]}, {"$set": {"verdict": nv, "rescored": True}})
+    await db.config.update_one({"_id": RESCORE_MARK}, {"$set": {"at": _now(), "changed": n}}, upsert=True)
+    logger.warning("nudity_check: re-judged %s posts with the v2 rules", n)
+    return n
+
+
 class NudityLoop:
     def __init__(self):
         self._task: Optional[asyncio.Task] = None
 
     async def _run(self):
         from app.core.database import get_database
+        try:
+            await rescore_once(get_database())
+        except Exception:
+            logger.exception("nudity_check rescore failed")
         while True:
             pause = 20
             try:

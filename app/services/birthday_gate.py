@@ -35,7 +35,7 @@ UNKNOWN_TEEN = "birthday_unknown_teen"
 FREE_SKIPS = 3
 SKIP_GAP = timedelta(hours=20)       # one "Not now" a day counts
 NEEDED_TEXT = "Add your birthday in the Wano app to post, comment and send messages."
-_FIELDS = {"date_of_birth": 1, "birthday_skips": 1, "birthday_skip_at": 1, "created_at": 1}
+_FIELDS = {"date_of_birth": 1, "birthday_skips": 1, "birthday_skip_at": 1, "created_at": 1, "user_type": 1, "staff_role": 1}
 
 
 def _now() -> datetime:
@@ -130,7 +130,8 @@ async def ensure(db, user_id) -> None:
     except Exception:
         return
     u = await db.users.find_one({"_id": oid}, _FIELDS)
-    if u and state(u, required_on=True)["required"]:
+    from app.services import staff
+    if u and state(u, required_on=True)["required"] and not staff.is_staff(u):   # staff and @WanoTeam never blocked
         raise HTTPException(status_code=403, detail=NEEDED_TEXT)
 
 

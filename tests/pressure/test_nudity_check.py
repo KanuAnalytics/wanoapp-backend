@@ -41,7 +41,7 @@ def fake(monkeypatch):
             if tag == b"NUDE":
                 return [{"class": "FEMALE_GENITALIA_EXPOSED", "score": 0.91}]
             if tag == b"MAYBE":
-                return [{"class": "BUTTOCKS_EXPOSED", "score": 0.5}]
+                return [{"class": "BUTTOCKS_EXPOSED", "score": 0.6}]
             return [{"class": "FACE_FEMALE", "score": 0.8}]
 
     monkeypatch.setattr(nudity_check, "_fetch", fetch)
@@ -61,13 +61,18 @@ async def _post(db, **extra):
 
 async def test_NC1_verdict_rules():
     from app.services.nudity_check import verdict
-    assert verdict([[{"class": "MALE_GENITALIA_EXPOSED", "score": 0.6}]])[0] == "strong"
-    assert verdict([[{"class": "FEMALE_BREAST_EXPOSED", "score": 0.65}]])[0] == "possible"
-    assert verdict([[{"class": "FEMALE_BREAST_EXPOSED", "score": 0.65}],
-                    [{"class": "BUTTOCKS_EXPOSED", "score": 0.7}]])[0] == "strong"       # two frames
-    assert verdict([[{"class": "FEMALE_BREAST_EXPOSED", "score": 0.85}]])[0] == "strong"  # very sure
+    g = lambda sc: [{"class": "MALE_GENITALIA_EXPOSED", "score": sc}]
+    b = lambda sc: [{"class": "FEMALE_BREAST_EXPOSED", "score": sc}]
+    # v2 (17 Dec): the weak single stills that flooded the list are clean now
+    assert verdict([g(0.43)])[0] == "clean" and verdict([b(0.45)])[0] == "clean"
+    assert verdict([g(0.6)])[0] == "possible"                                    # one still: only listed
+    assert verdict([g(0.7)])[0] == "possible"
+    assert verdict([g(0.7), g(0.68)])[0] == "strong"                             # two stills
+    assert verdict([g(0.9)])[0] == "strong"                                      # very sure, once
+    assert verdict([b(0.72), b(0.75)])[0] == "possible"
+    assert verdict([b(0.72), b(0.75), [{"class": "BUTTOCKS_EXPOSED", "score": 0.8}]])[0] == "strong"   # three stills
     assert verdict([[{"class": "FACE_FEMALE", "score": 0.99}, {"class": "BELLY_EXPOSED", "score": 0.9}]])[0] == "clean"
-    assert verdict([[{"class": "ANUS_EXPOSED", "score": 0.3}]])[0] == "clean"             # under POSSIBLE
+    assert verdict([[{"class": "ANUS_EXPOSED", "score": 0.3}]])[0] == "clean"
     assert verdict([])[0] == "clean"
 
 
@@ -308,3 +313,48 @@ async def test_nc17_admin_queue_lets_staff_watch_hidden_posts(client, db):
     assert rows[mp4]["media"]["mp4"].endswith("a.mp4")
     _, nobody = await make_user(db)
     assert (await client.get("/api/v1/reports/admin/queue", headers=nobody)).status_code == 403
+
+
+
+async def test_nc18_staff_and_wano_accounts_listed_never_hidden_or_paused(db, fake, rb):
+    from bson import ObjectId
+    from app.services import nudity_check, safe_mod
+    await _switches(db, check=True, hold=True)
+    fake["tag"] = b"NUDE"
+    team, _ = await make_user(db, user_type="admin", username="WanoTeam")
+    vids = [await make_video(db, team, remoteUrl_CF=STREAM, duration=8) for _ in range(2)]
+    await nudity_check.sweep(db)
+    for vid in vids:
+        v = await db.videos.find_one({"_id": ObjectId(vid)})
+        assert v["privacy"] == "public" and v["moderation"]["auto"]["verdict"] == "strong"
+        assert v["moderation"].get("state") != "held"
+    assert "mod_state" not in await db.users.find_one({"_id": ObjectId(team)})
+    await safe_mod.ensure_can(db, team, "post")
+
+
+async def test_nc19_old_weak_flags_rejudged_once(db):
+    from bson import ObjectId
+    from app.services import nudity_check
+    owner, _ = await make_user(db)
+    weak = await make_video(db, owner, moderation={"auto": {"verdict": "possible", "found": [
+        {"label": "MALE_GENITALIA_EXPOSED", "score": 0.43, "picture": 1}]}})
+    sure = await make_video(db, owner, moderation={"auto": {"verdict": "strong", "found": [
+        {"label": "FEMALE_GENITALIA_EXPOSED", "score": 0.92, "picture": 0}]}})
+    old_strong = await make_video(db, owner, moderation={"auto": {"verdict": "strong", "found": [
+        {"label": "MALE_GENITALIA_EXPOSED", "score": 0.52, "picture": 0}]}})
+    words = await make_video(db, owner, moderation={"auto": {"verdict": "strong", "found": [
+        {"label": "TEXT", "term": "pornhub", "score": 1.0}]}})
+    assert await nudity_check.rescore_once(db) == 2
+    got = {str(v["_id"]): v["moderation"]["auto"]["verdict"] async for v in db.videos.find({})}
+    assert got[weak] == "clean" and got[sure] == "strong" and got[old_strong] == "possible" and got[words] == "strong"
+    assert await nudity_check.rescore_once(db) == 0                    # once only
+
+
+async def test_nc20_birthday_block_never_stops_staff(db):
+    from app.services import birthday_gate
+    await db.config.insert_one({"features": {"birthday_needed": True, "birthday_required": True}})
+    team, _ = await make_user(db, user_type="admin", date_of_birth=None, birthday_skips=9)
+    await birthday_gate.ensure(db, team)
+    person, _ = await make_user(db, date_of_birth=None, birthday_skips=9)
+    with pytest.raises(Exception):
+        await birthday_gate.ensure(db, person)
