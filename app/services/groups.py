@@ -81,9 +81,20 @@ def _oid(x, what="Not found") -> ObjectId:
         raise HTTPException(status_code=404, detail=what)
 
 
-async def require(db):
-    from app.services import creator_push
-    await creator_push.require(db, SWITCH)
+# "groups_staff" (2.3.76, off): while "groups" is off, Wano's staff accounts
+# can use groups in the live app to try them; everyone else still gets 404.
+STAFF_SWITCH = "groups_staff"
+
+
+async def require(db, me_id=None):
+    from app.services import creator_push, staff
+    if await creator_push.on(db, SWITCH):
+        return
+    if me_id and ObjectId.is_valid(str(me_id)) and await creator_push.on(db, STAFF_SWITCH):
+        u = await db.users.find_one({"_id": ObjectId(str(me_id))}, {"staff_role": 1, "user_type": 1, "is_active": 1})
+        if u and u.get("is_active") is not False and staff.is_staff(u):
+            return
+    raise HTTPException(status_code=404, detail="Not found")
 
 
 def _ids(v) -> set:
@@ -460,6 +471,96 @@ async def directory(db, me_id: str, q: str = "", place_id: Optional[str] = None,
     return {"groups": out}
 
 
+# ------------------------------------------------------------------ near you (2.3.76, "groups_v2" in the app)
+# The starter group for each country, and the ones for everyone.
+STARTER_BY_COUNTRY = {"UG": "Uganda on Wano", "NG": "Naija on Wano", "KE": "Kenya on Wano", "GH": "Ghana on Wano",
+                      "GB": "Africans in the UK", "US": "Africans in the USA", "CA": "Africans in Canada",
+                      **{c: "Africans in the Gulf" for c in ("AE", "SA", "QA", "KW", "OM", "BH")}}
+STARTERS_FOR_EVERYONE = ("AFCON 2027 fans", "Afrobeats & Amapiano", "Wano TV film club", "Food from home")
+NEAR_KM = 50
+NEAR_MAX = 20
+VIDEO_GROUP_DAYS = 30
+
+
+async def _alive(db, g: dict) -> dict:
+    """What makes a group look lived-in: posts today, when someone last posted,
+    and up to 3 recent public videos (thumbnails only)."""
+    day = _now() - timedelta(days=1)
+    today = await db.group_messages.count_documents({"group_id": g["_id"], "kind": "post", "created_at": {"$gte": day},
+                                                     "deleted": {"$ne": True}})
+    last = await db.group_messages.find({"group_id": g["_id"], "deleted": {"$ne": True}}, {"created_at": 1}) \
+        .sort("created_at", -1).limit(1).to_list(1)
+    clips = []
+    async for m in db.group_messages.find({"group_id": g["_id"], "kind": "post", "deleted": {"$ne": True}},
+                                          {"post_id": 1}).sort("created_at", -1).limit(8):
+        v = await _public_post(db, m.get("post_id"))
+        if v and str(v["_id"]) not in {c["video_id"] for c in clips}:
+            clips.append({"video_id": str(v["_id"]), "thumbnail": (v.get("urls") or {}).get("thumbnail"),
+                          "title": (v.get("title") or "")[:60]})
+        if len(clips) >= 3:
+            break
+    return {"posts_today": today, "last_post_at": last[0]["created_at"].isoformat() + "Z" if last else None,
+            "clips": clips, "cover": ({"video_id": clips[0]["video_id"], "thumbnail": clips[0]["thumbnail"]} if clips else None)}
+
+
+async def _with_me(db, rows: List[dict], me_id: ObjectId) -> List[dict]:
+    ms = {m["group_id"]: m async for m in db.group_members.find(
+        {"_id": {"$in": [f"{g['_id']}:{me_id}" for g in rows]}})}
+    return [{**_group_out(g, ms.get(g["_id"])), **(await _alive(db, g))} for g in rows]
+
+
+async def near(db, me_id: str) -> dict:
+    """Groups for the viewer's area (within NEAR_KM of the place they picked),
+    then Wano's starter group for their country, then the starters for
+    everyone. Listed, active groups only; nothing about who's in them."""
+    from app.services import places
+    me = await _adult(db, me_id)
+    pid = places.area_of(me)
+    center = await places.get(db, pid) if pid else None
+    rows: List[dict] = []
+    seen = set()
+    if center:
+        ids = places.within(center, NEAR_KM)
+        async for g in db.groups.find({"state": "active", "listed": {"$ne": False}, "place_id": {"$in": ids}}) \
+                .sort([("verified", -1), ("members_count", -1)]).limit(NEAR_MAX):
+            rows.append(g)
+            seen.add(g["_id"])
+    country = str(((me.get("localization") or {}).get("country") or (center or {}).get("country") or "")).upper()
+    names = [n for n in [STARTER_BY_COUNTRY.get(country), *STARTERS_FOR_EVERYONE] if n]
+    starters = {g["name_lower"]: g async for g in db.groups.find(
+        {"state": "active", "starter": True, "listed": {"$ne": False}, "name_lower": {"$in": [n.lower() for n in names]}})}
+    for n in names:
+        g = starters.get(n.lower())
+        if g and g["_id"] not in seen:
+            rows.append(g)
+            seen.add(g["_id"])
+    rows = rows[:NEAR_MAX]
+    return {"place": places.out(center) if center else None, "groups": await _with_me(db, rows, me["_id"])}
+
+
+async def for_video(db, me_id: str, vid: str) -> dict:
+    """The group a video's creator shared it in (listed, active, last 30 days),
+    for "Shared in a group · Ask to join" under the video. How many of its
+    members the viewer follows is a number only, never who."""
+    me = await _adult(db, me_id)
+    v = await _public_post(db, _oid(vid))
+    if not v:
+        return {"group": None}
+    since = _now() - timedelta(days=VIDEO_GROUP_DAYS)
+    async for m in db.group_messages.find({"post_id": v["_id"], "kind": "post", "sender_id": v.get("creator_id"),
+                                           "deleted": {"$ne": True}, "created_at": {"$gte": since}},
+                                          {"group_id": 1}).sort("created_at", -1).limit(5):
+        g = await db.groups.find_one({"_id": m["group_id"], "state": "active", "listed": {"$ne": False}})
+        if not g:
+            continue
+        following = [f for f in (me.get("following") or []) if isinstance(f, ObjectId)][:2000]
+        known = await db.group_members.count_documents({"group_id": g["_id"], "state": "member",
+                                                        "user_id": {"$in": following}}) if following else 0
+        out = (await _with_me(db, [g], me["_id"]))[0]
+        return {"group": {**out, "people_you_follow": known}}
+    return {"group": None}
+
+
 async def _cover(db, gid: ObjectId) -> Optional[dict]:
     last = await db.group_messages.find({"group_id": gid, "kind": "post", "deleted": {"$ne": True}}) \
         .sort("created_at", -1).limit(5).to_list(5)
@@ -780,6 +881,7 @@ async def ensure_indexes(db):
         await db.group_members.create_index([("group_id", 1), ("state", 1), ("joined_at", 1)])
         await db.group_messages.create_index([("group_id", 1), ("_id", -1)])
         await db.group_messages.create_index([("group_id", 1), ("kind", 1), ("created_at", -1)])
+        await db.group_messages.create_index([("post_id", 1), ("kind", 1), ("created_at", -1)])
         await db.group_reports.create_index([("open", 1), ("at", -1)])
     except Exception:
         logger.warning("groups indexes not made")

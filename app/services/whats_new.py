@@ -46,7 +46,10 @@ BODY_MAX = 180
 BUTTON_MAX = 24
 # Where an announcement's button may take people (the app knows each one).
 ACTIONS = ("none", "quick_post", "wano_tv", "my_profile", "settings", "categories", "points",
-           "challenges", "challenge")
+           "challenges", "challenge", "show_me", "find_friends", "groups")
+# "Try it" buttons that open 2.3.75 features; apps before 2.3.76 don't know them.
+TRY_ACTIONS = ("show_me", "find_friends", "groups")
+TRY_APP = (2, 3, 76)
 OLD_ACTIONS = ("none", "quick_post", "wano_tv", "my_profile", "settings", "categories", "points")
 PLUS_APP = (2, 3, 60)
 EVENTS = ("tap", "close", "not_now")
@@ -86,6 +89,8 @@ def _cdn(u) -> Optional[str]:
 def public(a: dict, app_version: Optional[str] = None) -> dict:
     new_app = (version_tuple(app_version) or (0,)) >= PLUS_APP
     action = a.get("action") if a.get("action") in (ACTIONS if new_app else OLD_ACTIONS) else "none"
+    if action in TRY_ACTIONS and (version_tuple(app_version) or (0,)) < TRY_APP:
+        action = "none"
     out = {"id": str(a["_id"]), "title": a.get("title") or "", "body": a.get("body") or "",
            "image": _cdn(a.get("image")), "button": (a.get("button") or "") if action != "none" else "",
            "action": action, "at": a.get("starts_at")}

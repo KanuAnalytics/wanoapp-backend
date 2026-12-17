@@ -51,6 +51,10 @@ class FeedVideo(BaseModel):
     # For You only: which source picked it and the A/B variant (for measurement).
     source: Optional[str] = None
     variant: Optional[str] = None
+    # 2.3.76, For You only: why this post is here ("why_labels") and whether the
+    # app may offer "Follow" on it ("follow_nudge"). See app/services/feed_extras.py.
+    why: Optional[str] = None
+    nudge_ok: bool = False
     supports_landscape: bool = False
     created_at: Optional[datetime] = None
     # The song on the post, if one was picked. Older posts have none.
@@ -682,7 +686,7 @@ async def get_feed_v2(
             return {}
         return await db.users.find_one(
             {"_id": ObjectId(current_user)},
-            {"liked_videos": 1, "bookmarked_videos": 1, "following": 1},
+            {"liked_videos": 1, "bookmarked_videos": 1, "following": 1, "localization": 1},
         ) or {}
 
     # The page and the viewer's likes/follows at the same time.
@@ -714,17 +718,23 @@ async def get_feed_v2(
             "thumbnail": "$urls.thumbnail",
             "media_type": {"$ifNull": ["$media_type", "video"]},
             "images": {"$ifNull": ["$images", []]},
-            "sound": 1, "writing": 1, "supports_landscape": 1, "created_at": 1,
+            "sound": 1, "writing": 1, "supports_landscape": 1, "created_at": 1, "country": 1,
             "user": {
                 "username": "$creator.username",
                 "display_name": "$creator.display_name",
                 "profile_picture": "$creator.profile_picture",
                 "is_active": "$creator.is_active", "tier": "$creator.tier",
             },
+            # Server-side only (follow_nudge): never sent to the app.
+            "_creator_check": {"date_of_birth": "$creator.date_of_birth", "is_active": "$creator.is_active",
+                               "is_banned": "$creator.is_banned", "deleted_at": "$creator.deleted_at"},
         }},
     ]
-    docs = await db.videos.aggregate(pipeline).to_list(length=len(oids))
+    from app.services import feed_extras, features
+    (docs, switches) = await asyncio.gather(db.videos.aggregate(pipeline).to_list(length=len(oids)), features.current(db))
+    why_on, nudge_on = switches.get(feed_extras.WHY_SWITCH) is True, switches.get(feed_extras.NUDGE_SWITCH) is True
     doc_map = {d["_id"]: d for d in docs}
+    viewer_country = (user_doc.get("localization") or {}).get("country") if isinstance(user_doc.get("localization"), dict) else None
 
     videos, served = [], []
     for it in items:
@@ -743,6 +753,10 @@ async def get_feed_v2(
             recomm_id=page.recomm_id,
             source=it.get("source"),
             variant=page.variant,
+            why=feed_extras.why(it.get("source"), video.get("country") if isinstance(video.get("country"), str) else None,
+                                viewer_country if isinstance(viewer_country, str) else None) if why_on else None,
+            nudge_ok=feed_extras.nudge_ok(video.get("_creator_check"), str(video.get("creator_id")), current_user,
+                                          following_ids) if nudge_on else False,
         ))
         served.append(it)
         if len(videos) >= limit:
