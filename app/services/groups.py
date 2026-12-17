@@ -719,6 +719,59 @@ async def admin_action(db, gid: str, action: str) -> dict:
     return {"ok": True}
 
 
+# ------------------------------------------------------------------ starter groups
+# Wano's own groups, so the first group anyone opens already has people and
+# videos in it (Dec 2026). Run by the official account (users.official, the
+# @WanoTeam badge), verified, listed, open to any adult (the scam shield and the
+# new-member rules still apply). Can be made while the groups switch is off.
+STARTERS = [
+    ("Uganda on Wano", "Ugandans at home and everywhere: share what's happening, from Kampala to Kumi.", "other"),
+    ("Naija on Wano", "Nigerians at home and abroad: the gist, the music, the food, the vibes.", "other"),
+    ("Kenya on Wano", "Kenyans everywhere: share your town, your music and your moments.", "other"),
+    ("Ghana on Wano", "Ghanaians at home and abroad: share home with each other.", "other"),
+    ("Africans in the UK", "Home people in the UK: meet up, share home, help each other settle.", "home_abroad"),
+    ("Africans in the USA", "Home people in the USA: share home, find your people near you.", "home_abroad"),
+    ("Africans in Canada", "Home people in Canada: share home and find your people.", "home_abroad"),
+    ("Africans in the Gulf", "Home people in the Gulf: share home and look out for each other.", "home_abroad"),
+    ("AFCON 2027 fans", "Uganda, Kenya and Tanzania host AFCON 2027. Share the build-up, the matches and the celebrations.", "football"),
+    ("Afrobeats & Amapiano", "New songs, dances and the sounds shaping African music.", "music"),
+    ("Wano TV film club", "Talk about African films and series on Wano TV, and what to watch next.", "other"),
+    ("Food from home", "The dishes you grew up on: cook them, film them, find them abroad.", "other"),
+]
+
+
+async def starters(db, admin_id: str) -> dict:
+    """Make any starter group that doesn't exist yet (by name). Safe to run again."""
+    owner = await db.users.find_one({"official": True, "is_active": True}, {"_id": 1}, sort=[("_id", 1)])
+    if not owner:
+        raise HTTPException(status_code=409, detail="No official Wano Team account is set")
+    now = _now()
+    made, kept = [], []
+    for name, about, topic in STARTERS:
+        if await db.groups.find_one({"name_lower": name.lower(), "state": "active", "starter": True}, {"_id": 1}):
+            kept.append(name)
+            continue
+        g = {"name": name, "about": about, "topic": topic, "place_id": None, "join_mode": "open", "listed": True,
+             "owner_id": owner["_id"], "members_count": 1, "created_at": now, "state": "active", "verified": True,
+             "invite_code": _code(), "invite_on": True, "admins_only_post": False, "links_off": False,
+             "name_lower": name.lower(), "starter": True, "made_by": _oid(admin_id)}
+        g["_id"] = (await db.groups.insert_one(g)).inserted_id
+        await db.group_members.insert_one({"_id": f"{g['_id']}:{owner['_id']}", "group_id": g["_id"],
+                                           "user_id": owner["_id"], "role": "owner", "state": "member",
+                                           "joined_at": now, "notify": "all", "last_read": now})
+        made.append(name)
+    return {"made": made, "already": kept}
+
+
+async def admin_list(db) -> List[dict]:
+    rows = await db.groups.find({"state": {"$in": ["active", "hidden"]}}).sort([("starter", -1), ("members_count", -1)]) \
+        .limit(200).to_list(200)
+    return [{"id": str(g["_id"]), "name": g["name"], "members": int(g.get("members_count") or 0),
+             "verified": bool(g.get("verified")), "starter": bool(g.get("starter")), "state": g.get("state"),
+             "join_mode": g.get("join_mode", "open"), "listed": bool(g.get("listed", True)),
+             "link": _link(g)} for g in rows]
+
+
 async def ensure_indexes(db):
     try:
         await db.groups.create_index("invite_code")

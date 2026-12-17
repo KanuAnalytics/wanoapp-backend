@@ -130,6 +130,22 @@ async def admin_view(_: str = Depends(require_admin)):
     return await svc.admin_view(get_database())
 
 
+@router.get("/admin/list")
+async def admin_list(_: str = Depends(require_admin)):
+    """Every group (Wano's starter groups first) with size, verified and link."""
+    return {"groups": await svc.admin_list(get_database())}
+
+
+@router.post("/admin/starters")
+async def admin_starters(admin: str = Depends(require_admin)):
+    """Make Wano's 12 starter groups (works while the groups switch is off; safe to repeat)."""
+    from app.services import admin_log
+    db = get_database()
+    out = await svc.starters(db, admin)
+    await admin_log.record(db, admin, "group_starters", {"made": out["made"]})
+    return out
+
+
 @router.post("/admin/{gid}")
 async def admin_action(gid: str, body: AdminIn, _: str = Depends(require_admin)):
     return await svc.admin_action(get_database(), gid, body.action)

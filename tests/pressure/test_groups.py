@@ -318,3 +318,30 @@ async def test_g15_teen_wording_never_says_18(client, db):
     assert n == "Add your birthday in Settings to use Groups."
     for d in (t, n):
         assert "18" not in d and "adult" not in d.lower()
+
+
+async def test_g16_starter_groups_admin_only_while_switch_off_and_once(client, db):
+    team, th = await make_user(db, user_type="admin", official=True)
+    _, uh = await make_user(db)
+    assert (await client.post(f"{G}/admin/starters", headers=uh)).status_code == 403
+    r = await client.post(f"{G}/admin/starters", headers=th)          # groups switch is OFF
+    assert r.status_code == 200, r.text
+    assert len(r.json()["made"]) == 12 and r.json()["already"] == []
+    again = (await client.post(f"{G}/admin/starters", headers=th)).json()
+    assert again["made"] == [] and len(again["already"]) == 12
+    rows = (await client.get(f"{G}/admin/list", headers=th)).json()["groups"]
+    assert len(rows) == 12 and all(g["starter"] and g["verified"] and g["listed"] for g in rows)
+    assert (await client.get(f"{G}/admin/list", headers=uh)).status_code == 403
+    # owned by the official account, and nobody can reach them while the switch is off
+    g = await db.groups.find_one({"name": "Uganda on Wano"})
+    assert g["owner_id"] == ObjectId(team)
+    assert (await client.get(G, headers=uh)).status_code == 404
+    # with the switch on, an adult can join a starter group straight away
+    await _on(db)
+    r = await _join(client, uh, str(g["_id"]))
+    assert r.status_code == 200 and r.json()["role"] == "member"
+
+
+async def test_g17_no_official_account_no_starters(client, db):
+    _, ah = await make_user(db, user_type="admin")
+    assert (await client.post(f"{G}/admin/starters", headers=ah)).status_code == 409

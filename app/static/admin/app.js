@@ -133,7 +133,7 @@ $("logout").addEventListener("click", () => logout());
 
 const PAGES = [
   ["overview", "Overview"], ["payouts", "Payouts"], ["pool", "Cash pool"], ["creators", "Creators"], ["paidcreators", "Paid creators"], ["political", "Political posts"],
-  ["kampala", "Kampala growth"], ["whatsapp", "WhatsApp"], ["moderation", "Reported posts"], ["messagereports", "Reported messages"], ["quickreports", "Reported quick posts"], ["commentreports", "Reported comments"], ["safety", "Safety record"], ["mod", "Moderation"], ["staff", "Staff"], ["team", "Wano Team"], ["whatsnew", "What's new"], ["challenges", "Challenges"], ["picks", "Wano Picks"], ["studio", "Studio"], ["music", "Music library"], ["cities", "Cities"], ["categories", "Categories"], ["films", "Film submissions"], ["tvtitles", "Wano TV titles"], ["tvnumbers", "Wano TV numbers"], ["tvstrip", "Wano TV strip"], ["siteenq", "Website enquiries"], ["sitemail", "Mailing list"], ["sitedel", "Account deletion"], ["flyers", "Local flyers"], ["places", "Places"], ["failedups", "Failed uploads"], ["switches", "Feature switches"], ["updates", "Force update"], ["speed", "Speed"], ["storage", "Video storage"], ["log", "Activity log"],
+  ["kampala", "Kampala growth"], ["whatsapp", "WhatsApp"], ["moderation", "Reported posts"], ["messagereports", "Reported messages"], ["quickreports", "Reported quick posts"], ["commentreports", "Reported comments"], ["safety", "Safety record"], ["mod", "Moderation"], ["staff", "Staff"], ["team", "Wano Team"], ["whatsnew", "What's new"], ["groups", "Groups"], ["challenges", "Challenges"], ["picks", "Wano Picks"], ["studio", "Studio"], ["music", "Music library"], ["cities", "Cities"], ["categories", "Categories"], ["films", "Film submissions"], ["tvtitles", "Wano TV titles"], ["tvnumbers", "Wano TV numbers"], ["tvstrip", "Wano TV strip"], ["siteenq", "Website enquiries"], ["sitemail", "Mailing list"], ["sitedel", "Account deletion"], ["flyers", "Local flyers"], ["places", "Places"], ["failedups", "Failed uploads"], ["switches", "Feature switches"], ["updates", "Force update"], ["speed", "Speed"], ["storage", "Video storage"], ["log", "Activity log"],
 ];
 let current = "overview";
 const counts = {};
@@ -1871,6 +1871,39 @@ const RENDER = {
           el("tbody", {}, ...pv.rows.map((r) => el("tr", {}, el("td", { text: r.version }), el("td", { text: MET[r.metric] || r.metric }),
             el("td", { text: num(r.count) }), el("td", { text: s(r.p50) }), el("td", { text: s(r.p90) })))))
           : el("div", { class: "empty", text: "No timings by version yet." })));
+  },
+
+  async groups(main) {
+    const [r, v] = await Promise.all([api("GET", "/groups/admin/list"), api("GET", "/groups/admin")]);
+    const make = el("button", { class: "btn", text: "Make Wano's 12 starter groups", onclick: async (e) => {
+      if (!confirm("Make the 12 starter groups (country, diaspora and interest), run by @WanoTeam? Nobody sees them until the Groups switch is on.")) return;
+      const out = await act(e.target, () => api("POST", "/groups/admin/starters"));
+      if (out) { toast(`Made ${out.made.length}, ${out.already.length} already there`); RENDER.groups(main); }
+    } });
+    const actBtn = (g, action, label) => el("button", { class: "btn small secondary", text: label, onclick: async (e) => {
+      if (await act(e.target, () => api("POST", "/groups/admin/" + g.id, { action }), "Done")) RENDER.groups(main);
+    } });
+    main.replaceChildren(...head("Groups", "Community groups. Keep the Groups switch OFF until the lawyer has reviewed them; staff can prepare groups meanwhile."),
+      el("div", { class: "card" }, el("h3", { text: "Wano's starter groups" }),
+        el("p", { class: "small muted", text: "So the first group anyone opens already has people and videos: country groups, diaspora groups and interest groups, run by @WanoTeam, verified and listed. Safe to press again: it only adds ones that are missing." }), make),
+      el("div", { class: "card" }, el("h3", { text: `All groups (${num(r.groups.length)})` }),
+        r.groups.length ? el("table", {}, el("thead", {}, el("tr", {}, ...["Group", "Members", "Who joins", ""].map((h) => el("th", { text: h })))),
+          el("tbody", {}, ...r.groups.map((g) => el("tr", {},
+            el("td", {}, el("div", { style: "font-weight: 600;", text: g.name }),
+              el("div", { class: "row small", style: "gap: 6px; margin-top: 4px;" },
+                g.starter ? el("span", { class: "pill green", text: "Wano" }) : null,
+                g.verified ? el("span", { class: "pill green", text: "Verified" }) : null,
+                g.state === "hidden" ? el("span", { class: "pill grey", text: "Hidden" }) : null,
+                g.link ? el("span", { class: "muted", text: g.link }) : null)),
+            el("td", { text: num(g.members) }), el("td", { text: g.join_mode === "approve" ? "Admins approve" : "Anyone 18+" }),
+            el("td", { style: "text-align: right; white-space: nowrap;" },
+              g.verified ? actBtn(g, "unverify", "Unverify") : actBtn(g, "verify", "Verify"),
+              g.state === "hidden" ? actBtn(g, "restore", "Restore") : actBtn(g, "hide", "Hide"))))))
+          : el("div", { class: "empty", text: "No groups yet." })),
+      el("div", { class: "card" }, el("h3", { text: `Reports (${num(v.reports.length)})` }),
+        v.reports.length ? el("table", {}, el("tbody", {}, ...v.reports.map((x) => el("tr", {}, el("td", { text: x.group || "–" }),
+          el("td", { text: (x.auto ? "Scam shield: " : "") + (x.reason || "") }), el("td", { class: "small muted", text: x.text || "" })))))
+          : el("div", { class: "empty", text: "No open reports." })));
   },
 
   async whatsapp(main) {
