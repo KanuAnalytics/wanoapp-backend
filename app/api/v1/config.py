@@ -87,7 +87,9 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 # Dec 2026, app 2.3.74 (growth)
                 "status_share", "guest_first",
                 # Dec 2026, app 2.3.75
-                "show_me", "find_friends", "status_link", "fast_open", "groups")
+                "show_me", "find_friends", "status_link", "fast_open", "groups",
+                # Dec 2026, server only: winning back people who left
+                "winback_email", "winback_push")
 
 
 @router.get("/features")

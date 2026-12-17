@@ -241,6 +241,8 @@ const FEATURES = {
   status_link: ["Status link (app)", "App 2.3.75+: Post to Status also copies the video's Wano link, and the app shows \"Link copied: paste it as your caption\" so the Status has a link people can tap (WhatsApp doesn't make the @handle on the video tappable). Needs status_share. Off: as in 2.3.74; older apps ignore this."],
   fast_open: ["Open without the logo screen (app)", "App 2.3.75+: drops the animated Wano logo screen; the phone's own start screen stays until the first video is ready, with no extra wait at launch. Off: the logo screen as before. Older apps ignore this."],
   groups: ["Community groups (app) - LAWYER REVIEW FIRST", "App 2.3.75+: groups of up to 256 adults (18+ with a known birthday) with text, voice notes and Wano posts. Members see Wano names, never phone numbers. Scam shield: messages asking for money, mobile money, investments, prizes or loans, or carrying phone numbers, show a red warning and Report; people in a group under 24 hours can't post links or numbers; 3 flagged messages in a day mutes the sender for 24 hours and lands in Admin. Admin tools: approve, remove, ban, mute, delete, admins-only posting, links off, stop the invite link. Directory by town and topic; WhatsApp page /g/<code> shows name, size, welcome and this week's shared posts, never messages or members. Only Wano staff set Verified. Keep OFF until the lawyer has reviewed it."],
+  winback_email: ["Win-back email (one ever)", "One email from \"The Wano Team\" (replies to the mailer inbox) to people away 2+ weeks: what's new, a link to the app, one-tap unsubscribe. Once per person ever, in their daytime, never staff or known under-18s, never anyone who unsubscribed. Goes out in steps you choose on What's new > Win-back: 1%, then 10%, then everyone. Turn on only after 2.3.75 is public in both stores."],
+  winback_push: ["Win-back push (one ever)", "One push \"Wano got faster\" to people away 15 days to 6 months who still have the app. Once per person ever, in their evening, never in quiet hours or to staff, counts toward the day's new-post limit. Steps 1%, 10%, everyone on What's new > Win-back. Turn on only after 2.3.75 is public in both stores."],
   post_offline: ["Post offline, send later (app)", "App 2.3.71+: with no signal when someone taps Post, the post is kept on the phone and sends itself when the connection is back (at launch, when the app is opened again, or when the network returns). Photos, single videos and Posts; joining clips still needs a connection. A post that can't go within 3 days is removed with a message. If a weak signal makes the phone send the same post twice, the server keeps one post. Off: no signal means the post fails, as before. Older apps ignore this."],
   recombee_eu_only: ["Recombee: Europe only", "With For You from Europe on: the EU database is the only one. Nothing is copied to the old US database or asked of it any more, so it can be deleted in Recombee's admin. Turning this off starts copying again (anything learned while it was on is only in the EU database). Check: GET /api/v1/recombee/health (eu_only: true, copying_to: null). Works for every app version."],
   lean_preload: ["Lighter preloading (iPhone)", "iPhones load the next 2 videos instead of 5, and read only about 10 seconds ahead in a video. About half the minutes Cloudflare billed in November were never watched. Android already loads 2. Needs app 2.3.43."],
@@ -979,6 +981,36 @@ const RENDER = {
   },
 
   async whatsnew(main) {
+    const winbackSendCard = () => {
+      const box = el("div", { class: "small muted", text: "Loading…" });
+      const STEP_TEXT = { 0: "Not started", 1: "1% of them", 10: "10% of them", 100: "Everyone" };
+      const NEXT = { 0: 1, 1: 10, 10: 100 };
+      const draw = (s) => {
+        const part = (kind, label, x, what) => el("div", { style: "margin-bottom: 14px;" },
+          el("div", { class: "row", style: "gap: 8px; align-items: center;" },
+            el("b", { text: label }),
+            el("span", { class: "pill " + (x.on ? "green" : "grey"), text: x.on ? "Switch on" : "Switch off" }),
+            el("span", { class: "muted", text: STEP_TEXT[x.percent] })),
+          el("div", { class: "small muted", text: what }),
+          el("div", { class: "small", text: `Sent ${num(x.sent)} · failed ${num(x.failed)}` + (kind === "email" ? ` · unsubscribed ${num(x.unsubscribed)}` : "") + ` · came back after it ${num(x.came_back)}` }),
+          NEXT[x.percent] !== undefined ? el("button", { class: "btn small secondary", style: "margin-top: 6px;",
+            text: `Go to ${STEP_TEXT[NEXT[x.percent]].toLowerCase()}`, onclick: async (e) => {
+              if (!confirm(`Send the win-back ${kind} to ${STEP_TEXT[NEXT[x.percent]].toLowerCase()}? This can't be undone for people who already got it.`)) return;
+              if (await act(e.target, () => api("PUT", "/admin/winback/send/" + kind, { percent: NEXT[x.percent] }), "Step saved")) load();
+            } }) : null);
+        box.replaceChildren(
+          part("email", "Email", s.email, `"${s.email.subject}" from The Wano Team, replies to ${s.email.reply_to}. Once per person ever, people away 2+ weeks.`),
+          part("push", "Push", s.push, `"${s.push.title}: ${s.push.body}" Once per person ever, people away 15 days to 6 months.`),
+          el("button", { class: "btn small secondary", text: "Send the email to me (test)", onclick: async (e) => {
+            const r = await act(e.target, () => api("POST", "/admin/winback/test-email"), "Test sent");
+            if (r && r.to) toast(r.sent ? `Sent to ${r.to}. Check it isn't in spam.` : `Didn't send to ${r.to}`, !r.sent);
+          } }),
+          el("div", { class: "small muted", style: "margin-top: 8px;", text: "Nothing goes out until its switch is on (Features) AND a step is chosen here. Turn them on only after 2.3.75 is public in both stores." }));
+      };
+      const load = async () => { try { draw(await api("GET", "/admin/winback/send")); } catch (err) { box.textContent = String(err.message || err); } };
+      load();
+      return el("div", { class: "card" }, el("h3", { text: "Win-back email and push" }), box);
+    };
     const winbackCard = () => {
       const box = el("div", { class: "small muted", text: "Counts every account, so it takes a few seconds." });
       const GROUPS = [["here", "Here in the last 2 weeks"], ["away_2w_2m", "Away 2 weeks to 2 months"], ["away_2m_6m", "Away 2 to 6 months"],
@@ -1146,7 +1178,7 @@ const RENDER = {
               text: a.tried ? `${pct(a.tried.rate)} (${num(a.tried.tried_7d)})` : "–" }),
             el("td", { style: "text-align: right;" }, el("button", { class: "btn small secondary", text: "Edit", onclick: () => { fill(a); f.title.focus(); } }))))))
           : el("div", { class: "empty", text: "None yet. \"Add Claude's 3 drafts\" gives you three to edit." }))),
-      winbackCard());
+      winbackCard(), winbackSendCard());
     fill(null);
   },
 

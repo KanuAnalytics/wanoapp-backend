@@ -587,6 +587,34 @@ async def winback_report(admin: str = Depends(require_admin)):
     return await winback.report(get_database())
 
 
+@router.get("/winback/send")
+async def winback_send_status(admin: str = Depends(require_admin)):
+    """The win-back email and push: on or off, which step, sent, unsubscribed, came back."""
+    from app.services import winback_send
+    return await winback_send.status(get_database())
+
+
+class WinbackStepIn(BaseModel):
+    percent: int
+
+
+@router.put("/winback/send/{kind}")
+async def winback_send_step(kind: str, body: WinbackStepIn, admin: str = Depends(require_admin)):
+    """Widen the win-back email or push one step: 1%, then 10%, then everyone."""
+    from app.services import winback_send
+    db = get_database()
+    p = await winback_send.set_step(db, kind[:10], body.percent, admin)
+    await admin_log.record(db, admin, "winback_step", {"kind": kind[:10], "percent": p})
+    return await winback_send.status(db)
+
+
+@router.post("/winback/test-email")
+async def winback_test_email(admin: str = Depends(require_admin)):
+    """Send the real win-back email to your own admin address, to see how it lands."""
+    from app.services import winback_send
+    return await winback_send.test_email(get_database(), admin)
+
+
 @router.post("/announcements/suggested")
 async def suggested_announcements(admin: str = Depends(require_admin)):
     """Adds Claude's three drafts (less data, Wano TV strip, quick posts), all off."""
