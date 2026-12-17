@@ -95,6 +95,8 @@ async def match(db, me_id: str, hashes) -> dict:
     latest = await _latest(db, [ObjectId(p["id"]) for p in people])
     for p in people:
         p["latest"] = latest.get(p["id"])
+    from app.services import adoption
+    await adoption.used(db, me["_id"], "find_friends")
     return {"people": people, "count": len(people)}
 
 

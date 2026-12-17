@@ -50,9 +50,16 @@ async def opened(db, me: str, now: Optional[datetime] = None) -> dict:
     now = now or _now()
     if not await on(db) or not ObjectId.is_valid(me):
         return {"ok": False}
-    await db.users.update_one(
+    before = await db.users.find_one_and_update(
         {"_id": ObjectId(me), "$or": [{"last_open": {"$lt": now - OPEN_WRITE_EVERY}}, {"last_open": {"$exists": False}}]},
-        {"$set": {"last_open": now}})
+        {"$set": {"last_open": now}},
+        projection={"last_open": 1, "created_at": 1, "user_type": 1, "staff_role": 1})
+    if before:
+        try:  # coming back after 30+ days: What's new can welcome them (winback.py)
+            from app.services import winback
+            await winback.mark(db, before, now)
+        except Exception:  # never let this break opening the app
+            logger.exception("winback mark failed")
     return {"ok": True}
 
 

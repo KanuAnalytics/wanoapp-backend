@@ -280,6 +280,8 @@ async def create(db, me_id: str, *, text, place_id: Optional[str] = None, creato
     doc["state"] = "review" if not made or made > _now() - timedelta(days=NEW_ACCOUNT_DAYS) else "open"
     res = await db.show_me.insert_one(doc)
     doc["_id"] = res.inserted_id
+    from app.services import adoption
+    await adoption.used(db, me["_id"], "show_me")
     return {**out(doc, me["_id"], me), "in_review": doc["state"] == "review"}
 
 
@@ -315,6 +317,9 @@ async def vote(db, me_id: str, rid: str, on_: bool = True) -> dict:
         inc = {"votes_all": 1, **({"votes_counted": 1} if counts else {})}
         r = await db.show_me.update_one({"_id": req["_id"], "voter_ids": {"$ne": me["_id"]}},
                                         {"$addToSet": {"voter_ids": me["_id"]}, "$inc": inc})
+        if r.modified_count:
+            from app.services import adoption
+            await adoption.used(db, me["_id"], "show_me")
     else:
         inc = {"votes_all": -1, **({"votes_counted": -1} if counts else {})}
         r = await db.show_me.update_one({"_id": req["_id"], "voter_ids": me["_id"]},

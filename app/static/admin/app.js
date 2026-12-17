@@ -979,6 +979,24 @@ const RENDER = {
   },
 
   async whatsnew(main) {
+    const winbackCard = () => {
+      const box = el("div", { class: "small muted", text: "Counts every account, so it takes a few seconds." });
+      const GROUPS = [["here", "Here in the last 2 weeks"], ["away_2w_2m", "Away 2 weeks to 2 months"], ["away_2m_6m", "Away 2 to 6 months"],
+        ["away_6m_1y", "Away 6 months to a year"], ["away_1y_plus", "Away over a year"], ["unknown", "Unknown (only watched on old apps)"]];
+      const load = el("button", { class: "btn secondary", text: "Count them", onclick: async (e) => {
+        e.target.disabled = true;
+        try {
+          const w = await api("GET", "/admin/winback");
+          box.replaceChildren(el("table", {}, el("thead", {}, el("tr", {}, ...["", "People", "Have push", "Have email"].map((h) => el("th", { text: h })))),
+            el("tbody", {}, ...GROUPS.map(([k, label]) => el("tr", {}, el("td", { text: label }),
+              el("td", { text: num(w.groups[k].people) }), el("td", { text: num(w.groups[k].push) }), el("td", { text: num(w.groups[k].email) }))))),
+            el("div", { class: "small muted", style: "margin-top: 6px;", text: `${num(w.total)} accounts. ${num(w.back_last_14_days)} came back after 30+ days in the last 2 weeks. ${w.note}` }));
+        } catch (err) { box.textContent = String(err.message || err); }
+        e.target.disabled = false;
+      } });
+      return el("div", { class: "card" }, el("h3", { text: "People who left" }),
+        el("p", { class: "small muted", text: "Who was last here when, and how many we can still reach. Read only: nothing is sent from here." }), load, box);
+    };
     const r = await api("GET", "/admin/announcements");
     const keys = Object.keys(FEATURES);
     let editing = null, image = null, current = null;
@@ -1007,6 +1025,7 @@ const RENDER = {
       platform: el("select", {}, el("option", { value: "any", text: "Android and iPhone" }), el("option", { value: "android", text: "Android" }),
         el("option", { value: "ios", text: "iPhone" })),
       adults: el("input", { type: "checkbox" }),
+      returners: el("input", { type: "checkbox" }),
       file: el("input", { type: "file", accept: "image/jpeg,image/png,image/webp" }),
     };
     const preview = el("img", { style: "display:none; max-width: 180px; border-radius: 8px; margin-top: 6px;" });
@@ -1049,6 +1068,7 @@ const RENDER = {
       const aud = (a && a.audience) || {};
       f.who.value = aud.who || "all"; f.countries.value = (aud.countries || []).join(", "); f.platform.value = aud.platform || "any";
       f.adults.checked = aud.teens === false;
+      f.returners.checked = aud.returners === true;
       f.ends.value = a && a.ends_at ? String(a.ends_at).slice(0, 16) : "";
       image = a ? a.image : null; preview.style.display = image ? "block" : "none"; preview.src = safeUrl(image) || "";
       pages.length = 0; pagesBox.replaceChildren();
@@ -1067,7 +1087,7 @@ const RENDER = {
       tip_key: f.tip_key.value.trim() || null, target: f.target.value.trim() || null,
       pages: f.style.value === "story" ? pages.map((p) => ({ title: p.t.value.trim(), body: p.b.value.trim(), alt: p.a.value.trim(), image: p.image })) : null,
       audience: { who: f.who.value, countries: f.countries.value.split(",").map((x) => x.trim()).filter(Boolean),
-        platform: f.platform.value, teens: !f.adults.checked } });
+        platform: f.platform.value, teens: !f.adults.checked, returners: f.returners.checked } });
     const save = el("button", { class: "btn", text: "Add announcement", onclick: async (e) => {
       const body = collect();
       if (body.active && !(await confirmBox("Send this out?", `"${body.title}"\nPeople see it the next time they open the app (one a day at most, once each)${body.feature ? ", while " + ((FEATURES[body.feature] || [body.feature])[0]) + " is on" : ""}. With What's new, visual on, it goes to staff first.`, "Send"))) return;
@@ -1097,6 +1117,7 @@ const RENDER = {
             el("label", { class: "field" }, el("span", { text: "Phones" }), f.platform)),
           el("label", { class: "field" }, el("span", { text: "Countries" }), f.countries),
           el("label", { class: "row", style: "gap: 8px; margin: 4px 0;" }, f.adults, el("span", { text: "Adults only (never to under-18s)" })),
+          el("label", { class: "row", style: "gap: 8px; margin: 4px 0;" }, f.returners, el("span", { text: "Only people coming back after 30+ days away (\"welcome back\")" })),
           el("div", { class: "two", style: "gap: 10px;" },
             el("label", { class: "field" }, el("span", { text: "Ends (banners must)" }), f.ends),
             el("label", { class: "field" }, el("span", { text: "Update notes for version" }), f.version)),
@@ -1110,7 +1131,7 @@ const RENDER = {
               if (await act(e.target, () => api("POST", "/admin/announcements/suggested"), "Drafts added (all off)")) RENDER.whatsnew(main);
             } }))),
         el("div", { class: "card" }, el("h3", { text: "All announcements" }), r.items.length ? el("table", {}, el("thead", {}, el("tr", {},
-            ...["", "Shown", "Tapped", "Closed", "Not now", "Tap rate", ""].map((h) => el("th", { text: h })))),
+            ...["", "Shown", "Tapped", "Closed", "Not now", "Tap rate", "Tried in 7 days", ""].map((h) => el("th", { text: h })))),
           el("tbody", {}, ...r.items.map((a) => el("tr", {},
             el("td", {}, el("div", { style: "font-weight: 600;", text: a.title }), el("div", { class: "small muted", text: a.body }),
               el("div", { class: "row small", style: "margin-top: 4px; gap: 6px;" },
@@ -1121,8 +1142,11 @@ const RENDER = {
                 a.min_app ? el("span", { class: "muted", text: "app " + a.min_app + "+" }) : null)),
             el("td", { text: num(a.shown) }), el("td", { text: num(a.tap) }), el("td", { text: num(a.close) }),
             el("td", { text: num(a.not_now) }), el("td", { text: pct(a.tap_rate) }),
+            el("td", { title: a.tried ? `${num(a.tried.tried_7d)} tried it within 7 days of seeing this; ${num(a.tried.already)} had used it before; ${num(a.tried.waiting)} still inside their 7 days` : "Counts Show me, Find friends, Groups and Post to Status when this is tied to that switch",
+              text: a.tried ? `${pct(a.tried.rate)} (${num(a.tried.tried_7d)})` : "–" }),
             el("td", { style: "text-align: right;" }, el("button", { class: "btn small secondary", text: "Edit", onclick: () => { fill(a); f.title.focus(); } }))))))
-          : el("div", { class: "empty", text: "None yet. \"Add Claude's 3 drafts\" gives you three to edit." }))));
+          : el("div", { class: "empty", text: "None yet. \"Add Claude's 3 drafts\" gives you three to edit." }))),
+      winbackCard());
     fill(null);
   },
 

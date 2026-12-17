@@ -61,7 +61,7 @@ def _bucket(uid, key: str) -> int:
 
 
 # ------------------------------------------------------------------ audience
-AUDIENCE_KEYS = ("who", "countries", "platform", "teens", "languages")
+AUDIENCE_KEYS = ("who", "countries", "platform", "teens", "languages", "returners")
 
 
 def clean_audience(a) -> dict:
@@ -71,14 +71,21 @@ def clean_audience(a) -> dict:
     langs = [c.lower()[:5] for c in (a.get("languages") or []) if isinstance(c, str) and c.strip()][:20]
     platform = a.get("platform") if a.get("platform") in ("any", "android", "ios") else "any"
     teens = a.get("teens") is not False          # False: adults only (never sent to under-18s)
-    return {"who": who, "countries": countries, "languages": langs, "platform": platform, "teens": teens}
+    returners = a.get("returners") is True       # only people back after 30+ days away (winback.py)
+    return {"who": who, "countries": countries, "languages": langs, "platform": platform, "teens": teens,
+            "returners": returners}
 
 
 def matches(aud: dict, user: Optional[dict], platform: Optional[str] = None, lang: Optional[str] = None) -> bool:
     from app.services import home_ground
     aud = clean_audience(aud)
     if user is None:
-        return aud["who"] in ("all", "viewers") and not aud["countries"] and aud["teens"] is True
+        return aud["who"] in ("all", "viewers") and not aud["countries"] and aud["teens"] is True \
+            and not aud["returners"]
+    if aud["returners"]:
+        from app.services import winback
+        if not winback.is_returner(user):
+            return False
     if not aud["teens"] and home_ground.is_minor(user):
         return False
     if aud["who"] == "creators" and not (user.get("videos_count") or 0) > 0:

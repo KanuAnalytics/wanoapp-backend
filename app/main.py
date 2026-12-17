@@ -98,6 +98,8 @@ async def lifespan(app: FastAPI):
     await _show_me.ensure_indexes(get_database())  # Show me requests ("show_me" switch)
     from app.services import groups as _groups
     await _groups.ensure_indexes(get_database())  # Community groups ("groups" switch)
+    from app.services import adoption as _adoption
+    await _adoption.ensure_indexes(get_database())  # did people try a feature after What's new
     await metrics_buffer.start()  # Start the metrics buffer
     from app.services.tv_release import release_worker
     release_worker.start()

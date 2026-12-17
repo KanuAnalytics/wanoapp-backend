@@ -579,6 +579,14 @@ async def edit_announcement(aid: str, body: AnnouncementIn, admin: str = Depends
     return out
 
 
+@router.get("/winback")
+async def winback_report(admin: str = Depends(require_admin)):
+    """People who left: how many were last here when, and how many we can still
+    reach by push or email. Read only."""
+    from app.services import winback
+    return await winback.report(get_database())
+
+
 @router.post("/announcements/suggested")
 async def suggested_announcements(admin: str = Depends(require_admin)):
     """Adds Claude's three drafts (less data, Wano TV strip, quick posts), all off."""

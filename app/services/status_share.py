@@ -173,6 +173,8 @@ async def request(db, video_id: str, user_id: str, now: Optional[datetime] = Non
     """Ask for the Status file: {state: ready, url} | {state: working} | {state: busy}."""
     now = now or datetime.utcnow()
     video, creator = await check(db, video_id, user_id)
+    from app.services import adoption
+    await adoption.used(db, user_id, "status_share")
     handle = creator.get("username") or "wano"
     key = _key(str(video["_id"]), handle)
     doc = await db.status_files.find_one({"_id": key})

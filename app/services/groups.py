@@ -192,6 +192,8 @@ async def create(db, me_id: str, *, name, about="", topic="other", place_id=None
     m = {"_id": f"{g['_id']}:{me['_id']}", "group_id": g["_id"], "user_id": me["_id"], "role": "owner",
          "state": "member", "joined_at": now, "notify": "all", "last_read": now}
     await db.group_members.insert_one(m)
+    from app.services import adoption
+    await adoption.used(db, me["_id"], "groups")
     return {**_group_out(g, m), "invite_link": _link(g)}
 
 
@@ -267,6 +269,8 @@ async def join(db, me_id: str, *, gid: Optional[str] = None, code: Optional[str]
     else:
         if not await _add(db, g, me["_id"], now):
             raise HTTPException(status_code=409, detail=f"This group is full ({MAX_MEMBERS} people)")
+        from app.services import adoption
+        await adoption.used(db, me["_id"], "groups")
     g = await _group(db, str(g["_id"]))
     return _group_out(g, await _member(db, g, me["_id"]))
 

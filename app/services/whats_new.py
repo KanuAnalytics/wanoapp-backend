@@ -150,7 +150,8 @@ async def next_for(db, me: str, app_version: Optional[str], now: Optional[dateti
     now = now or _now()
     uid = ObjectId(me)
     u = await db.users.find_one({"_id": uid}, {"created_at": 1, "user_type": 1, "staff_role": 1, "is_active": 1,
-                                               "date_of_birth": 1, "videos_count": 1, "localization": 1}) or {}
+                                               "date_of_birth": 1, "videos_count": 1, "localization": 1,
+                                                               "returned_at": 1}) or {}
     plus = await _plus(db)
     from app.services import attention
     if not await attention.available(db, me, "whats_new", tz):
@@ -209,7 +210,8 @@ async def recent(db, app_version: Optional[str], me: Optional[str] = None) -> Li
     user = None
     if me:
         user = await db.users.find_one({"_id": ObjectId(me)}, {"user_type": 1, "staff_role": 1, "is_active": 1,
-                                                                "date_of_birth": 1, "videos_count": 1, "localization": 1})
+                                                                "date_of_birth": 1, "videos_count": 1, "localization": 1,
+                                                               "returned_at": 1})
     plus = await _plus(db)
     rows = [a for a in await _live(db, app_version, _now())
             if a.get("style") not in ("tip",) and await _reaches(db, a, user, plus)]
@@ -224,7 +226,8 @@ async def special(db, me: str, app_version: Optional[str], style: str) -> List[d
         return []
     uid = ObjectId(me)
     user = await db.users.find_one({"_id": uid}, {"user_type": 1, "staff_role": 1, "is_active": 1,
-                                                   "date_of_birth": 1, "videos_count": 1, "localization": 1})
+                                                   "date_of_birth": 1, "videos_count": 1, "localization": 1,
+                                                               "returned_at": 1})
     rows = [a for a in await _live(db, app_version, _now()) if a.get("style") == style]
     if style == "update_notes":
         rows = [a for a in rows if a.get("version") and a.get("version") == (app_version or "").strip()]
@@ -340,9 +343,11 @@ def _clean_plus(body: dict, image, action) -> dict:
 
 
 async def admin_list(db) -> List[dict]:
+    from app.services import adoption
     rows = await db.announcements.find({}).sort("created_at", -1).to_list(100)
     out = []
     for a in rows:
+        tried = await adoption.tried(db, a) if (a.get("stats") or {}).get("shown") else None
         st = a.get("stats") or {}
         s = int(st.get("shown") or 0)
         out.append({**public(a, "9.9.9"), "active": a.get("active") is True, "feature": a.get("feature"),
@@ -350,7 +355,8 @@ async def admin_list(db) -> List[dict]:
                     "reach": a.get("reach", 100), "audience": a.get("audience"),
                     "not_now": int(st.get("not_now") or 0),
                     "shown": s, "tap": int(st.get("tap") or 0), "close": int(st.get("close") or 0),
-                    "tap_rate": round((st.get("tap") or 0) / s, 3) if s else None})
+                    "tap_rate": round((st.get("tap") or 0) / s, 3) if s else None,
+                    "tried": tried})
     return out
 
 
