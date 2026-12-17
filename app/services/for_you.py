@@ -98,16 +98,55 @@ def variant_for(viewer: str) -> str:
     return "mix" if bucket < rollout else "control"
 
 
-def _quotas(limit: int, variant: str, follows_anyone: bool, has_city: bool = False) -> Dict[str, int]:
+# African countries and territories (ISO 3166 alpha-2). Under "feed_mix", viewers
+# elsewhere (the diaspora) get Wano-wide trending, not their country's first.
+AFRICA = frozenset("""DZ AO BJ BW BF BI CV CM CF TD KM CG CD CI DJ EG GQ ER SZ ET GA GM GH GN GW KE LS LR LY
+MG MW ML MR MU MA MZ NA NE NG RW ST SN SC SL SO ZA SS SD TZ TG TN UG ZM ZW EH""".split())
+
+# "feed_mix" switch: someone who follows this many accounts gets more room for
+# their posts (FOLLOWING_SHARE_PLUS instead of SHARES["following"]).
+FOLLOWS_FOR_MORE = 5
+FOLLOWING_SHARE_PLUS = 0.15
+
+
+def _quotas(limit: int, variant: str, follows_anyone: bool, has_city: bool = False,
+            mix: bool = False, follows: int = 0, rng=None, guest: bool = False) -> Dict[str, int]:
+    """Slots per source on one page.
+
+    Without "feed_mix", a page of fewer than 6 posts gets no slots for the
+    other sources: the app asks for 5, so the "mix" variant was all personal
+    picks (Dec 2026: 0 following and 0 local posts shown in 7 days). With it,
+    each source gets its share on average: a share of 0.15 of 5 posts is one
+    slot on 3 pages in 4, chosen at random per page. At least one personal
+    pick stays on every page, so Recombee keeps learning. Signed-out viewers
+    get no "fresh" slots: brand-new posts are tested on people with an
+    account, so a first visit isn't spent on untested posts."""
     if variant != "mix":
         return {"personal": limit}
+    shares = dict(SHARES)
+    if mix and follows >= FOLLOWS_FOR_MORE:
+        shares["following"] = FOLLOWING_SHARE_PLUS
     q = {}
-    for src, share in SHARES.items():
+    for src, share in shares.items():
         if src == "following" and not follows_anyone:
             continue
         if src == "local" and not has_city:
             continue
-        q[src] = max(1, round(share * limit)) if limit >= 6 else 0
+        if src == "fresh" and mix and guest:
+            continue
+        if limit >= 6:
+            q[src] = max(1, round(share * limit))
+        elif mix and limit >= 2:
+            exp = share * limit
+            whole = int(exp)
+            q[src] = whole + (1 if (rng or random).random() < exp - whole else 0)
+        else:
+            q[src] = 0
+    if mix and limit >= 2:
+        # Never more than limit - 1 for the others: drop the least-watched first.
+        for src in ("fresh", "local", "trending", "following"):
+            while sum(q.values()) > limit - 1 and q.get(src, 0) > 0:
+                q[src] -= 1
     q["personal"] = max(0, limit - sum(q.values()))
     return q
 
@@ -272,6 +311,7 @@ class Page:
         self.items: List[dict] = []      # {"id", "creator_id", "source"}
         self.recomm_id: Optional[str] = None
         self.variant: str = "control"
+        self.mix: bool = False              # "feed_mix" switch
         self.timing: Dict[str, float] = {}   # ms per step, for the Server-Timing header
 
 
@@ -302,6 +342,7 @@ async def build_page(db, *, viewer: str, current_user: Optional[str], scenario: 
     # Over-fetch from Recombee: some picks get dropped by the rules below.
     from app.services import recombee_service
     fast = await recombee_service.refresh_switch()
+    page.mix = await recombee_service.mix_on()
     want = min(60, max(slots * FAST_OVERFETCH, 20)) if fast else min(100, max(slots * OVERFETCH, 20))
 
     # What this viewer has already seen. These lookups and Recombee don't
@@ -378,12 +419,18 @@ async def _assemble(db, page, ids, excluded: set, own, user: dict, following: li
     excluded_oids = [ObjectId(x) for x in excluded if ObjectId.is_valid(x)]
     city_key = (user.get("localization") or {}).get("city_key")
     city_key = city_key if isinstance(city_key, str) and city_key else None
-    quotas = _quotas(slots, page.variant, bool(following), bool(city_key))
+    quotas = _quotas(slots, page.variant, bool(following), bool(city_key),
+                     mix=page.mix, follows=len(following), guest=own is None)
     # Every source at the same time: they don't depend on each other.
     jobs = {"personal": _docs_for(db, ids, excluded) if ids else _popular_backup(db, excluded_oids, own)}
     if page.variant == "mix":
         jobs["fresh"] = _fresh(db, excluded_oids, own)
-        jobs["trending"] = _trending(db, excluded_oids, own, ((user.get("localization") or {}).get("country")))
+        country = (user.get("localization") or {}).get("country")
+        if page.mix and isinstance(country, str) and country.upper() not in AFRICA:
+            # Diaspora: what's trending among Wano's few viewers in London or
+            # Houston isn't "home"; Wano-wide trending is closer to it.
+            country = None
+        jobs["trending"] = _trending(db, excluded_oids, own, country)
         jobs["following"] = _following(db, following, excluded_oids)
         if city_key:
             jobs["local"] = _local(db, city_key, excluded_oids, own)

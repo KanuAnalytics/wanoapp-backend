@@ -40,7 +40,7 @@ POOL_SIZE = 32
 
 # ------------------------------------------------------------------ the switch
 
-_switch = {"on": False, "tune": False, "eu": False, "eu_only": False, "quick": False, "at": -1e9}
+_switch = {"on": False, "tune": False, "eu": False, "eu_only": False, "quick": False, "mix": False, "at": -1e9}
 _switch_lock = asyncio.Lock()
 
 
@@ -83,6 +83,14 @@ def quick_on() -> bool:
     return _switch["quick"]
 
 
+async def mix_on() -> bool:
+    """The "feed_mix" switch (off by default): For You pages of fewer than 6
+    posts (the app asks for 5) get their share of fresh, trending, following
+    and local posts on average, instead of none (app/services/for_you.py)."""
+    await refresh_switch()
+    return _switch["mix"]
+
+
 def eu_only_on() -> bool:
     """"recombee_eu_only" (with recombee_eu): the EU database is the only one.
     Nothing is copied to the US database or asked of it any more, so it can be
@@ -113,6 +121,7 @@ async def refresh_switch() -> bool:
             _switch["eu"] = now.get("recombee_eu") is True
             _switch["eu_only"] = now.get("recombee_eu_only") is True
             _switch["quick"] = now.get("recombee_quick") is True
+            _switch["mix"] = now.get("feed_mix") is True
         except Exception:
             logger.warning("recombee_fast: couldn't read the switch, keeping %s", _switch["on"])
         _switch["at"] = time.monotonic()
