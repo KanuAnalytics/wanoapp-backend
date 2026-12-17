@@ -23,6 +23,7 @@ async def _on(db):
 
 
 async def _make(client, h, **kw):
+    kw.setdefault("join_mode", "open")   # most tests here are about other things; approval is tested in g12-g15
     r = await client.post(G, json={"name": "Teso people everywhere", "about": "Atunyo! Home and abroad.",
                                    "topic": "home_abroad", "place_id": KUMI, **kw}, headers=h)
     assert r.status_code == 201, r.text
@@ -242,3 +243,78 @@ async def test_g11_unread_and_push_gap(client, db, monkeypatch):
     await client.get(f"{G}/{g['id']}/messages", headers=mh)
     assert (await client.get(f"{G}/mine", headers=mh)).json()["groups"][0]["unread"] == 0
     await client.put(f"{G}/{g['id']}/notify", json={"level": "none"}, headers=mh)
+
+
+async def test_g12_approval_is_the_default_and_covers_the_link(client, db):
+    await _on(db)
+    _, oh = await make_user(db)
+    r = await client.post(G, json={"name": "Lango in London", "topic": "home_abroad"}, headers=oh)
+    g = r.json()
+    assert g["join_mode"] == "approve" and g["link_direct"] is False
+    code = g["invite_link"].split("/")[-1]
+    u, uh = await make_user(db)
+    r = await client.post(f"{G}/join", json={"code": code}, headers=uh)
+    assert r.status_code == 200 and r.json()["pending"] is True and r.json()["role"] is None
+    assert (await client.get(f"{G}/{g['id']}/messages", headers=uh)).status_code == 403
+    pend = (await client.get(f"{G}/{g['id']}/members", params={"state": "pending"}, headers=oh)).json()["members"]
+    assert pend[0]["id"] == u and pend[0]["posts"] == 0 and pend[0]["on_wano_since"]
+    # the group's admins can let the link join directly
+    await client.patch(f"{G}/{g['id']}", json={"link_direct": True}, headers=oh)
+    _, vh = await make_user(db)
+    assert (await client.post(f"{G}/join", json={"code": code}, headers=vh)).json()["role"] == "member"
+    # ...but searching the directory and tapping Join still asks
+    _, wh = await make_user(db)
+    assert (await _join(client, wh, g["id"])).json()["pending"] is True
+
+
+async def test_g13_requests_expire_after_7_days(client, db):
+    await _on(db)
+    _, oh = await make_user(db)
+    g = await _make(client, oh, join_mode="approve")
+    u, uh = await make_user(db)
+    await _join(client, uh, g["id"])
+    await db.group_members.update_one({"_id": f"{g['id']}:{u}"},
+                                      {"$set": {"asked_at": datetime.utcnow() - timedelta(days=8)}})
+    pend = (await client.get(f"{G}/{g['id']}/members", params={"state": "pending"}, headers=oh)).json()["members"]
+    assert pend == []
+    assert (await client.post(f"{G}/{g['id']}/members/{u}", json={"action": "approve"}, headers=oh)).status_code == 410
+    assert (await _join(client, uh, g["id"])).json()["pending"] is True          # they can ask again
+
+
+async def test_g14_adding_people_directly_only_if_they_allow_it(client, db):
+    await _on(db)
+    owner, oh = await make_user(db)
+    g = await _make(client, oh)
+    fan, fh = await make_user(db, following=[ObjectId(owner)])
+    stranger, sh = await make_user(db)
+    teen, _ = await make_user(db, following=[ObjectId(owner)], date_of_birth=datetime.utcnow() - timedelta(days=365 * 15))
+    member, mh = await make_user(db)
+    await _join(client, mh, g["id"])
+    add = lambda h, uid: client.post(f"{G}/{g['id']}/add", json={"user_id": uid}, headers=h)
+    assert (await add(oh, stranger)).status_code == 403                 # doesn't follow the admin
+    assert (await add(oh, teen)).status_code == 404                     # never a teen
+    assert (await add(mh, fan)).status_code == 403                      # members can't add
+    assert (await add(oh, fan)).status_code == 200
+    r = await client.get(f"{G}/{g['id']}/messages", headers=fh)
+    assert r.status_code == 200
+    # "nobody" means nobody; "anyone" lets an admin add them without following
+    assert (await client.put(f"{G}/settings", json={"who_can_add": "anyone"}, headers=sh)).json()["who_can_add"] == "anyone"
+    assert (await add(oh, stranger)).status_code == 200
+    _, nh = await make_user(db, following=[ObjectId(owner)])
+    nid = (await client.get(f"{G}/settings", headers=nh)).json()
+    assert nid["who_can_add"] == "following"
+    nobody, nobh = await make_user(db, following=[ObjectId(owner)], groups_add="nobody")
+    assert (await add(oh, nobody)).status_code == 403
+    assert (await client.put(f"{G}/settings", json={"who_can_add": "everyone"}, headers=nobh)).status_code == 422
+
+
+async def test_g15_teen_wording_never_says_18(client, db):
+    await _on(db)
+    _, teen = await make_user(db, date_of_birth=datetime.utcnow() - timedelta(days=365 * 15))
+    _, nob = await make_user(db, date_of_birth=None)
+    t = (await client.post(G, json={"name": "My group"}, headers=teen)).json()["detail"]
+    n = (await client.post(G, json={"name": "My group"}, headers=nob)).json()["detail"]
+    assert t == "To keep teens safe, Groups isn't available on teen accounts."
+    assert n == "Add your birthday in Settings to use Groups."
+    for d in (t, n):
+        assert "18" not in d and "adult" not in d.lower()

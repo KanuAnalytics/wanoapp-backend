@@ -19,7 +19,7 @@ class CreateIn(BaseModel):
     about: Optional[StrictStr] = Field(None, max_length=1000)
     topic: Literal[svc.TOPICS] = "other"  # type: ignore[valid-type]
     place_id: Optional[StrictStr] = Field(None, max_length=80)
-    join_mode: Literal["open", "approve"] = "open"
+    join_mode: Literal["open", "approve"] = "approve"
     listed: StrictBool = True
 
 
@@ -33,6 +33,7 @@ class UpdateIn(BaseModel):
     listed: Optional[StrictBool] = None
     invite_on: Optional[StrictBool] = None
     new_invite: Optional[StrictBool] = None
+    link_direct: Optional[StrictBool] = None
 
 
 class JoinIn(BaseModel):
@@ -88,6 +89,33 @@ async def directory(q: str = Query("", max_length=40), place_id: Optional[str] =
 @router.get("/mine")
 async def mine(me: str = Depends(get_current_active_user)):
     return await svc.mine(await _db(), me)
+
+
+class AddSettingsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    who_can_add: Literal["following", "anyone", "nobody"]
+
+
+class AddIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user_id: StrictStr = Field(max_length=40)
+
+
+@router.get("/settings")
+async def add_settings(me: str = Depends(get_current_active_user)):
+    """Who may add me to a group directly."""
+    return await svc.add_settings(await _db(), me)
+
+
+@router.put("/settings")
+async def set_add_settings(body: AddSettingsIn, me: str = Depends(get_current_active_user)):
+    return await svc.add_settings(await _db(), me, body.who_can_add)
+
+
+@router.post("/{gid}/add")
+async def add_member(gid: str, body: AddIn, me: str = Depends(get_current_active_user)):
+    """A group admin adds someone directly (only if that person allows it)."""
+    return await svc.add_member(await _db(), me, gid, body.user_id)
 
 
 @router.post("/join")

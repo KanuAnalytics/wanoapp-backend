@@ -5,8 +5,16 @@ until a Ugandan lawyer has reviewed them.
   Under-18s and people without a birthday get 403 everywhere here.
 - Up to MAX_MEMBERS people. Members see each other's Wano name, never a phone
   number. Text, voice notes (1 s to 2 min) and Wano posts.
-- Join: "open" (anyone adult) or "approve" (admins accept). An invite link can
-  be stopped or replaced at any time.
+- Join: each group's own admins decide (Dec 2026, like WhatsApp's "Approve new
+  participants", but on by default because Wano groups can be found by strangers):
+  "approve" (the default) means admins accept or decline everyone who asks,
+  including people arriving by the invite link, unless the admins turn on
+  "link joins directly" (link_direct). "open" lets any adult join at once.
+  Requests nobody answers expire after PENDING_DAYS. An invite link can be
+  stopped or replaced at any time.
+- Admins can add people directly, like adding contacts on WhatsApp, only if
+  that person allows it (users.groups_add: "following" = people they follow,
+  the default; "anyone"; "nobody"), at most ADDS_PER_DAY a day.
 - Admin tools: approve, remove, ban, make admin, mute someone for 24 hours,
   delete a message, admins-only posting, links off, stop the invite link.
 - Scam shield: messages asking for money, mobile money, "investments",
@@ -45,6 +53,9 @@ SCAM_STRIKES = 3
 REPORTS_TO_HIDE = 3
 MUTE_HOURS = 24
 PUSH_GAP_SECONDS = 300
+PENDING_DAYS = 7
+ADDS_PER_DAY = 30
+ADD_WHO = ("following", "anyone", "nobody")
 TOPICS = ("town", "home_abroad", "football", "music", "church", "business", "school_alumni", "family", "creators",
           "other")
 ROLES = ("owner", "admin", "member")
@@ -83,7 +94,7 @@ async def _adult(db, uid) -> dict:
     from app.services import show_me
     u = await db.users.find_one({"_id": _oid(uid)})
     if not show_me.adult(u):
-        raise HTTPException(status_code=403, detail="Groups are for people 18 and over. Add your birthday in Settings.")
+        raise HTTPException(status_code=403, detail=show_me.not_adult_text(u, "Groups"))
     return u
 
 
@@ -134,7 +145,7 @@ def _group_out(g: dict, me_member: Optional[dict] = None) -> dict:
             "place": places.out(p) if p else None, "members": int(g.get("members_count") or 0),
             "verified": bool(g.get("verified")), "join_mode": g.get("join_mode", "open"),
             "listed": bool(g.get("listed", True)), "admins_only_post": bool(g.get("admins_only_post")),
-            "links_off": bool(g.get("links_off")),
+            "links_off": bool(g.get("links_off")), "link_direct": bool(g.get("link_direct")),
             "role": (me_member or {}).get("role") if (me_member or {}).get("state") == "member" else None,
             "pending": (me_member or {}).get("state") == "pending",
             "muted": (me_member or {}).get("notify", "all"), "full": int(g.get("members_count") or 0) >= MAX_MEMBERS}
@@ -162,7 +173,7 @@ async def _need(db, gid, me_id, admin: bool = False):
     return me, g, m
 
 
-async def create(db, me_id: str, *, name, about="", topic="other", place_id=None, join_mode="open",
+async def create(db, me_id: str, *, name, about="", topic="other", place_id=None, join_mode="approve",
                  listed=True) -> dict:
     from app.services import comment_guard, safe_mod
     await safe_mod.ensure_can(db, me_id, "create groups")
@@ -215,7 +226,7 @@ async def update(db, me_id: str, gid: str, **changes) -> dict:
             raise HTTPException(status_code=422, detail="That name breaks Wano's rules")
     if changes.get("about") is not None:
         s["about"] = _clean(changes["about"], ABOUT_MAX, "description", 0)
-    for k in ("admins_only_post", "links_off", "listed", "invite_on"):
+    for k in ("admins_only_post", "links_off", "listed", "invite_on", "link_direct"):
         if changes.get(k) is not None:
             s[k] = bool(changes[k])
     if changes.get("join_mode") is not None:
@@ -260,7 +271,7 @@ async def join(db, me_id: str, *, gid: Optional[str] = None, code: Optional[str]
         raise HTTPException(status_code=404, detail="This group isn't available")
     if m and m.get("state") == "member":
         return _group_out(g, m)
-    pending = g.get("join_mode") == "approve" and not code
+    pending = g.get("join_mode") == "approve" and not (code and g.get("link_direct"))
     now = _now()
     if pending:
         await db.group_members.update_one({"_id": f"{g['_id']}:{me['_id']}"},
@@ -315,6 +326,10 @@ async def manage(db, me_id: str, gid: str, uid: str, action: str) -> dict:
     if action == "approve":
         if target.get("state") != "pending":
             return {"ok": True}
+        asked = target.get("asked_at")
+        if isinstance(asked, datetime) and asked < now - timedelta(days=PENDING_DAYS):
+            await db.group_members.delete_one({"_id": target["_id"], "state": "pending"})
+            raise HTTPException(status_code=410, detail="This request expired. They can ask again.")
         if not await _add(db, g, target["user_id"], now):
             raise HTTPException(status_code=409, detail="The group is full")
     elif action == "decline":
@@ -342,14 +357,60 @@ async def manage(db, me_id: str, gid: str, uid: str, action: str) -> dict:
 
 async def members(db, me_id: str, gid: str, state: str = "member") -> dict:
     me, g, m = await _need(db, gid, me_id, admin=state == "pending")
-    rows = await db.group_members.find({"group_id": g["_id"], "state": state}).sort("joined_at", 1) \
+    q = {"group_id": g["_id"], "state": state}
+    if state == "pending":
+        q["asked_at"] = {"$gte": _now() - timedelta(days=PENDING_DAYS)}
+    rows = await db.group_members.find(q).sort("joined_at" if state != "pending" else "asked_at", 1) \
         .limit(MAX_MEMBERS).to_list(MAX_MEMBERS)
     people = {u["_id"]: u async for u in db.users.find({"_id": {"$in": [r["user_id"] for r in rows]}},
-                                                       {"username": 1, "display_name": 1, "profile_picture": 1})}
-    return {"members": [{"id": str(r["user_id"]), "role": r.get("role"), "username": people.get(r["user_id"], {}).get("username"),
-                         "display_name": people.get(r["user_id"], {}).get("display_name"),
-                         "profile_picture": people.get(r["user_id"], {}).get("profile_picture")}
-                        for r in rows if r["user_id"] in people]}
+                                                       {"username": 1, "display_name": 1, "profile_picture": 1,
+                                                        "created_at": 1, "videos_count": 1})}
+
+    def one(r):
+        p = people[r["user_id"]]
+        out = {"id": str(r["user_id"]), "role": r.get("role"), "username": p.get("username"),
+               "display_name": p.get("display_name"), "profile_picture": p.get("profile_picture")}
+        if state == "pending":  # what an admin needs to decide: how long on Wano, how many posts
+            made = p.get("created_at")
+            out["on_wano_since"] = made.isoformat() if isinstance(made, datetime) else None
+            out["posts"] = int(p.get("videos_count") or 0)
+            out["asked_at"] = r["asked_at"].isoformat() if isinstance(r.get("asked_at"), datetime) else None
+        return out
+    return {"members": [one(r) for r in rows if r["user_id"] in people]}
+
+
+async def add_settings(db, me_id: str, who: Optional[str] = None) -> dict:
+    """Who may add me to a group directly: people I follow (default), anyone, nobody."""
+    uid = _oid(me_id)
+    if who is not None:
+        if who not in ADD_WHO:
+            raise HTTPException(status_code=422, detail="following, anyone or nobody")
+        await db.users.update_one({"_id": uid}, {"$set": {"groups_add": who}})
+    u = await db.users.find_one({"_id": uid}, {"groups_add": 1}) or {}
+    return {"who_can_add": u.get("groups_add") if u.get("groups_add") in ADD_WHO else "following"}
+
+
+async def add_member(db, me_id: str, gid: str, uid: str) -> dict:
+    """A group admin adds someone directly, if that person allows it."""
+    me, g, m = await _need(db, gid, me_id, admin=True)
+    target = await db.users.find_one({"_id": _oid(uid)})
+    from app.services import show_me
+    if not target or target["_id"] == me["_id"] or not show_me.adult(target) or show_me._blocked(me, target):
+        raise HTTPException(status_code=404, detail="You can't add this person")
+    who = target.get("groups_add") if target.get("groups_add") in ADD_WHO else "following"
+    if who == "nobody" or (who == "following" and me["_id"] not in _ids(target.get("following"))):
+        raise HTTPException(status_code=403, detail="They only let people they follow add them. Send them the invite link instead.")
+    tm = await _member(db, g, target["_id"])
+    if tm and tm.get("state") == "banned":
+        raise HTTPException(status_code=404, detail="You can't add this person")
+    if tm and tm.get("state") == "member":
+        return {"ok": True, "already": True}
+    if not await _take(db, f"add:{me['_id']}", ADDS_PER_DAY, 86400):
+        raise HTTPException(status_code=429, detail=f"You can add {ADDS_PER_DAY} people a day")
+    if not await _add(db, g, target["_id"], _now()):
+        raise HTTPException(status_code=409, detail=f"This group is full ({MAX_MEMBERS} people)")
+    await db.group_members.update_one({"_id": f"{g['_id']}:{target['_id']}"}, {"$set": {"added_by": me["_id"]}})
+    return {"ok": True}
 
 
 async def mine(db, me_id: str) -> dict:

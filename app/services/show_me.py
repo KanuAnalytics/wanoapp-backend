@@ -86,6 +86,14 @@ def adult(u: Optional[dict]) -> bool:
     return a is not None and ADULT <= a < 110
 
 
+def not_adult_text(u: Optional[dict], what: str) -> str:
+    """Why someone can't use an adults-only part, without the words "18+" or
+    "adults only" (App Review read those as adult content; Wano has none)."""
+    if u and _age(u) is None:
+        return f"Add your birthday in Settings to use {what}."
+    return f"To keep teens safe, {what} isn't available on teen accounts."
+
+
 def _ids(v) -> set:
     return {x for x in (v or []) if isinstance(x, ObjectId)}
 
@@ -384,7 +392,8 @@ async def claim(db, me_id: str, rid: str) -> dict:
     await safe_mod.ensure_can(db, me_id, "take requests")
     me = await _user(db, me_id)
     if not adult(me) or me.get("show_me_off") is True:
-        raise HTTPException(status_code=403, detail="Only adults with requests on can film requests")
+        raise HTTPException(status_code=403, detail="Turn on requests in Settings to film them" if adult(me)
+                            else not_adult_text(me, "filming requests"))
     req = await _for_me(db, me, rid)
     now = _now()
     await db.show_me.update_one({"_id": req["_id"]}, {"$pull": {"claims": {"user_id": me["_id"]}}})
@@ -421,7 +430,7 @@ async def answer(db, me_id: str, rid: str, video_id: str) -> dict:
     """Link my public post as an answer and tell everyone who asked or voted."""
     me = await _user(db, me_id)
     if not adult(me):
-        raise HTTPException(status_code=403, detail="Only adults can answer requests")
+        raise HTTPException(status_code=403, detail=not_adult_text(me, "answering requests"))
     req = await db.show_me.find_one({"_id": _oid(rid), "state": {"$in": ["open", "answered"]},
                                      "hidden": {"$ne": True}})
     if not req or not creator_can_see(req, me):
