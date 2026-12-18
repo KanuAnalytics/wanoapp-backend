@@ -529,6 +529,12 @@ async def old_ban(db, oid: ObjectId) -> None:
                 and v.get("status") not in (SCHEDULED, PUBLISHING):
             continue
         await soft_delete_video(db, v)
+    # Groups and chat photos (2.3.78): their group messages lose words, photos and videos; they leave every group
+    try:
+        from app.services import groups_plus
+        await groups_plus.forget_user(db, oid)
+    except Exception:
+        logger.exception("groups cleanup failed for wiped account %s", oid)
 
 
 # ------------------------------------------------------------------ the person's side

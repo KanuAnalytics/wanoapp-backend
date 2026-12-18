@@ -116,11 +116,14 @@ async def lifespan(app: FastAPI):
     small_images_loop.start()  # Small WebP copies of pictures for slow connections
     from app.services.nudity_check import nudity_loop
     nudity_loop.start()  # Nudity check of new posts and profile pictures ("nudity_check" switch)
+    from app.services.groups_plus import groups_loop
+    groups_loop.start()  # Group event reminders, Wano's weekly prompt, daily round-ups (switches, off)
     yield
     # Shutdown
     repair = getattr(app.state, "recombee_repair", None)
     if repair is not None and not repair.done():
         repair.cancel()                     # don't leave it running past shutdown
+    await groups_loop.stop()
     await nudity_loop.stop()
     await small_images_loop.stop()
     await growth_loop.stop()

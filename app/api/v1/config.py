@@ -95,7 +95,10 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 # Dec 2026, groups after the pressure tests (server now, app 2.3.77)
                 "groups_safety", "groups_live",
                 # Dec 2026, app 2.3.76 (235): features moved out of Settings to where people look
-                "settings_tidy")
+                "settings_tidy",
+                # Dec 2026, 2.3.78: photos and videos in chats, more group tools, Wano's weekly prompt,
+                # daily round-ups, and the known-abuse picture check (needs PHOTODNA_KEY)
+                "chat_media", "groups_more", "groups_prompt", "groups_roundup", "abuse_hash")
 
 
 @router.get("/features")

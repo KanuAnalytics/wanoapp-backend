@@ -831,6 +831,13 @@ async def ban_user(
     for video in videos:
         await soft_delete_video(db, video)
 
+    # Groups and chat photos (2.3.78): their group messages lose words, photos and videos; they leave every group
+    try:
+        from app.services import groups_plus
+        await groups_plus.forget_user(db, ObjectId(user_id))
+    except Exception:
+        logger.exception("groups cleanup failed for banned account %s", user_id)
+
     return
 
 @router.post('/block_user/{target_user}', status_code=status.HTTP_204_NO_CONTENT)

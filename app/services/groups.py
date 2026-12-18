@@ -534,6 +534,13 @@ def _snip(msg: dict) -> str:
         return "Shared a Wano post"
     if msg.get("kind") == "poll":
         return "\U0001F4CA " + ((msg.get("poll") or {}).get("question") or "Poll")[:70]
+    if msg.get("kind") == "photo":
+        n = len(msg.get("media") or [])
+        return "\U0001F4F7 " + (msg.get("text") or ("Photo" if n == 1 else f"{n} photos"))[:70]
+    if msg.get("kind") == "clip":
+        return "\U0001F3AC " + (msg.get("text") or "Video")[:70]
+    if msg.get("kind") == "event":
+        return "\U0001F4C5 " + ((msg.get("event") or {}).get("title") or "Event")[:70]
     return (msg.get("text") or "")[:80]
 
 
@@ -676,6 +683,20 @@ async def _public_post(db, pid) -> Optional[dict]:
 
 
 # ------------------------------------------------------------------ messages
+def _shown_text(m: dict) -> str:
+    """Older apps only show text: a poll, photo, video or event gets words they can show."""
+    k = m.get("kind")
+    if k == "poll":
+        return _snip(m) + " (update Wano to vote)"
+    if k in ("photo", "clip"):
+        from app.services import chat_media as cm
+        cap = m.get("text") or ""
+        return f"{cm.old_app_text(m.get('media'))}{(': ' + cap) if cap else ''}"
+    if k == "event":
+        return _snip(m) + " (update Wano to see the event)"
+    return m.get("text")
+
+
 def _msg_out(m: dict, me: ObjectId, people: dict, posts: dict, replies: Optional[dict] = None) -> dict:
     from app.services import groups_plus as gp
     u = people.get(m["sender_id"], {})
@@ -689,12 +710,25 @@ def _msg_out(m: dict, me: ObjectId, people: dict, posts: dict, replies: Optional
         if isinstance(m.get("reply_to"), ObjectId):
             extra["reply"] = (replies or {}).get(m["reply_to"]) or {"id": str(m["reply_to"]), "text": None,
                                                                      "deleted": True}
+    if not hidden:  # 2.3.78 ("chat_media", "groups_more")
+        from app.services import chat_media as cm
+        if m.get("media"):
+            extra["media"] = cm.out(m["media"])
+            extra["caption"] = m.get("text") or None
+        if m.get("kind") == "event":
+            extra["event"] = gp.event_out(m.get("event"), me)
+        if m.get("edited_at"):
+            extra["edited"] = True
+        if m.get("forwarded"):
+            extra["forwarded"] = True
+            extra["forwarded_many"] = int(m.get("forward_chain") or 0) >= gp.FORWARD_MANY
+        if m.get("not_confirmed"):
+            extra["not_confirmed"] = True
     return {**extra, "id": str(m["_id"]), "kind": m.get("kind", "text"), "mine": m["sender_id"] == me,
             "sender": {"id": str(m["sender_id"]), "username": u.get("username"), "display_name": u.get("display_name"),
                        "role": m.get("role")},
             # a poll reads as text on apps before 2.3.77
-            "text": None if hidden else (m.get("text") if m.get("kind") != "poll"
-                                         else _snip(m) + " (update Wano to vote)"),
+            "text": None if hidden else _shown_text(m),
             "deleted": bool(hidden),
             "voice": None if hidden else m.get("voice"),
             "post": None if hidden else posts.get(m.get("post_id")),
@@ -713,7 +747,7 @@ async def _posts_for(db, ids) -> dict:
 
 
 async def send(db, me_id: str, gid: str, *, text=None, post_id=None, client_id=None, voice=None,
-               reply_to=None, poll=None) -> dict:
+               reply_to=None, poll=None, media=None, media_scam=None, event=None) -> dict:
     from app.services import comment_guard, nudity_check, safe_mod
     await safe_mod.ensure_can(db, me_id, "send messages")
     me, g, m = await _need(db, gid, me_id)
@@ -731,6 +765,9 @@ async def send(db, me_id: str, gid: str, *, text=None, post_id=None, client_id=N
     await gp.before_send(db, g, me, m, now)
     if (reply_to or poll) and not await gp.on(db, gp.LIVE):
         raise HTTPException(status_code=404, detail="Not found")
+    if event is not None and not await gp.on(db, gp.MORE):
+        raise HTTPException(status_code=404, detail="Not found")
+    await gp.check_mentions(db, text, m)
     if not await _take(db, f"send:{me['_id']}", SEND_PER_MINUTE, 60):
         raise HTTPException(status_code=429, detail="Slow down a little")
     doc = {"group_id": g["_id"], "sender_id": me["_id"], "created_at": now, "role": m["role"],
@@ -741,7 +778,13 @@ async def send(db, me_id: str, gid: str, *, text=None, post_id=None, client_id=N
         if not orig:
             raise HTTPException(status_code=404, detail="Message not found")
         doc.update({"reply_to": orig["_id"], "reply_to_sender": orig["sender_id"]})
-    if poll is not None:
+    if media is not None:
+        doc.update({"kind": "clip" if any(i.get("type") == "clip" for i in media) else "photo", "media": media})
+        if text:
+            doc["text"] = _clean(text, TEXT_MAX, "message")
+    elif event is not None:
+        doc.update({"kind": "event", "event": gp.clean_event(event, admin=m["role"] in ("owner", "admin"))})
+    elif poll is not None:
         if voice is not None or post_id:
             raise HTTPException(status_code=422, detail="A poll is its own message")
         doc.update({"kind": "poll", "poll": gp.clean_poll(poll)})
@@ -770,6 +813,9 @@ async def send(db, me_id: str, gid: str, *, text=None, post_id=None, client_id=N
         if why:
             doc["scam"] = {"reason": why, "label": "Be careful: this message asks for money or personal contact. "
                                                    "Wano never asks for money in groups."}
+    if media_scam and not doc.get("scam"):
+        from app.services import chat_media as cm
+        doc["scam"] = {"reason": media_scam, "label": cm.SCAM_LABEL}
     res = await db.group_messages.insert_one(doc)
     doc["_id"] = res.inserted_id
     if doc.get("scam"):
@@ -778,6 +824,33 @@ async def send(db, me_id: str, gid: str, *, text=None, post_id=None, client_id=N
     await db.group_members.update_one({"_id": m["_id"]}, {"$set": {"last_read": now, "last_sent": now}})
     _push_later(db, g, me, doc)
     return await _one(db, doc, me["_id"])
+
+
+async def send_media(db, me_id: str, gid: str, files, caption=None, client_id=None, reply_to=None) -> dict:
+    """2.3.78 ("chat_media"): photos or one clip, checked and cleaned by chat_media."""
+    from app.services import chat_media as cm, safe_mod
+    await safe_mod.ensure_can(db, me_id, "send messages")
+    me, g, m = await _need(db, gid, me_id)
+    await cm.require(db, me)
+    if isinstance(client_id, str):
+        prev = await db.group_messages.find_one({"group_id": g["_id"], "sender_id": me["_id"], "client_id": client_id})
+        if prev:
+            return await _one(db, prev, me["_id"])
+    now = _now()
+    if m["role"] == "member" and (now - (m.get("joined_at") or now)) < timedelta(hours=NEW_MEMBER_HOURS):
+        raise HTTPException(status_code=403, detail=f"New members can share photos and videos after {NEW_MEMBER_HOURS} hours")
+    mu = m.get("muted_until")
+    if isinstance(mu, datetime) and mu > now:
+        raise HTTPException(status_code=403, detail="You're muted in this group for now")
+    if g.get("admins_only_post") and m["role"] not in ("owner", "admin"):
+        raise HTTPException(status_code=403, detail="Only admins can post in this group")
+    items, why = await cm.prepare(db, me, files)
+    try:
+        return await send(db, me_id, gid, text=caption or None, client_id=client_id, reply_to=reply_to,
+                          media=items, media_scam=why)
+    except BaseException:
+        await cm.drop(items)
+        raise
 
 
 async def _strike(db, g: dict, me: dict, m: dict, now: datetime):
@@ -840,7 +913,10 @@ async def delete_message(db, me_id: str, gid: str, mid: str) -> dict:
     if msg["sender_id"] != me["_id"] and m["role"] not in ("owner", "admin"):
         raise HTTPException(status_code=403, detail="Only admins can delete other people's messages")
     await db.group_messages.update_one({"_id": msg["_id"]}, {"$set": {"deleted": True, "deleted_by": me["_id"]},
-                                                             "$unset": {"text": "", "voice": ""}})
+                                                             "$unset": {"text": "", "voice": "", "media": "", "event": ""}})
+    if msg.get("media"):
+        from app.services import chat_media as cm
+        await cm.drop(msg["media"])
     if msg.get("voice", {}).get("audio_key"):
         from app.services import messages as dm
         await dm._drop_audio(msg["voice"]["audio_key"])
@@ -868,7 +944,9 @@ async def report(db, me_id: str, gid: str, mid: Optional[str], reason: str, uid:
         doc["sender_id"] = msg["sender_id"]
         r = await db.group_messages.update_one({"_id": msg["_id"], "reports": {"$ne": me["_id"]}},
                                                {"$push": {"reports": me["_id"]}})
-        if r.modified_count and len(msg.get("reports") or []) + 1 >= REPORTS_TO_HIDE:
+        if reason == "private_photo" and msg.get("media"):   # "This is me / private photo": hidden at once
+            await db.group_messages.update_one({"_id": msg["_id"]}, {"$set": {"hidden": True}})
+        elif r.modified_count and len(msg.get("reports") or []) + 1 >= REPORTS_TO_HIDE:
             await db.group_messages.update_one({"_id": msg["_id"]}, {"$set": {"hidden": True}})
     await db.group_reports.update_one({"group_id": g["_id"], "user_id": me["_id"], "message_id": doc.get("message_id")},
                                       {"$setOnInsert": doc}, upsert=True)
@@ -902,13 +980,14 @@ async def _push(db, g: dict, sender: dict, msg: dict):
         name = "@" + (sender.get("username") or "someone")
         text = msg.get("text") or ""
         mentioned = set(re.findall(r"@([A-Za-z0-9_.]{2,30})", text))
+        everyone = msg.get("role") in ("owner", "admin") and bool(re.search(r"@(everyone|all)\b", text, re.I))
         now = _now()
         async for r in db.group_members.find({"group_id": g["_id"], "state": "member", "user_id": {"$ne": sender["_id"]},
                                               "notify": {"$ne": "none"}}):
             u = await db.users.find_one({"_id": r["user_id"]}, {"username": 1, "expo_push_tokens": 1, "blocked_users": 1})
             if not u or sender["_id"] in _ids(u.get("blocked_users")):
                 continue
-            if r.get("notify") == "mentions" and u.get("username") not in mentioned \
+            if r.get("notify") == "mentions" and u.get("username") not in mentioned and not everyone \
                     and msg.get("reply_to_sender") != r["user_id"]:  # "Mentions and replies"
                 continue
             ok = await db.group_members.update_one(
@@ -950,14 +1029,25 @@ async def public(db, code: str) -> Optional[dict]:
 
 
 # ------------------------------------------------------------------ admin
+def _admin_media(items):
+    from app.services import chat_media as cm
+    return cm.out(items)
+
+
 async def admin_view(db) -> dict:
     reports = await db.group_reports.find({"open": True}).sort("at", -1).limit(100).to_list(100)
+    # photo reports first: a private or abusive picture is the most urgent thing on the list
+    media_ids = {m["_id"] async for m in db.group_messages.find(
+        {"_id": {"$in": [r["message_id"] for r in reports if r.get("message_id")]}, "media": {"$exists": True}}, {"_id": 1})}
+    reports.sort(key=lambda r: (r.get("message_id") not in media_ids, r.get("reason") != "private_photo"))
     gs = {g["_id"]: g async for g in db.groups.find({"_id": {"$in": [r["group_id"] for r in reports]}})}
     msgs = {m["_id"]: m async for m in db.group_messages.find({"_id": {"$in": [r["message_id"] for r in reports if r.get("message_id")]}})}
     return {"groups": await db.groups.count_documents({"state": "active"}),
             "reports": [{"id": str(r["_id"]), "group": gs.get(r["group_id"], {}).get("name"), "group_id": str(r["group_id"]),
                          "reason": r.get("reason"), "auto": bool(r.get("auto")),
                          "text": (msgs.get(r.get("message_id")) or {}).get("text"),
+                         # 2.3.78: the pictures, so staff can judge (Admin shows them blurred until clicked)
+                         "media": _admin_media((msgs.get(r.get("message_id")) or {}).get("media")),
                          "about_user": str(r.get("target_id") or r.get("sender_id") or "") or None,
                          "at": r["at"].isoformat() + "Z"} for r in reports],
             "oldest_open_hours": round((_now() - reports[-1]["at"]).total_seconds() / 3600, 1) if reports else 0}

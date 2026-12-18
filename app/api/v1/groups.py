@@ -54,6 +54,14 @@ class PollIn(BaseModel):
     days: Literal[1, 7] = 1
 
 
+class EventIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: StrictStr = Field(max_length=200)
+    starts_at: StrictStr = Field(max_length=40)
+    place: Optional[StrictStr] = Field(None, max_length=240)
+    link: Optional[StrictStr] = Field(None, max_length=300)
+
+
 class SendIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: Optional[StrictStr] = Field(None, max_length=4000)
@@ -61,6 +69,7 @@ class SendIn(BaseModel):
     client_id: Optional[StrictStr] = Field(None, max_length=64)
     reply_to: Optional[StrictStr] = Field(None, max_length=40)
     poll: Optional[PollIn] = None
+    event: Optional[EventIn] = None
 
 
 class ManageIn(BaseModel):
@@ -72,7 +81,7 @@ class ReportIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message_id: Optional[StrictStr] = Field(None, max_length=40)
     user_id: Optional[StrictStr] = Field(None, max_length=40)
-    reason: Literal["scam", "spam", "harassment", "hate", "nudity", "violence", "child_safety", "under_18", "other"]
+    reason: Literal["scam", "spam", "harassment", "hate", "nudity", "violence", "child_safety", "under_18", "private_photo", "other"]
 
 
 class NotifyIn(BaseModel):
@@ -274,7 +283,8 @@ async def page(gid: str, before: Optional[str] = Query(None, max_length=40), lim
 @router.post("/{gid}/messages", status_code=201)
 async def send(gid: str, body: SendIn, me: str = Depends(get_current_active_user)):
     return await svc.send(await _db(me), me, gid, text=body.text, post_id=body.post_id, client_id=body.client_id,
-                          reply_to=body.reply_to, poll=body.poll.model_dump() if body.poll else None)
+                          reply_to=body.reply_to, poll=body.poll.model_dump() if body.poll else None,
+                          event=body.event.model_dump() if body.event else None)
 
 
 @router.post("/{gid}/voice", status_code=201)
@@ -351,3 +361,70 @@ async def today(gid: str, me: str = Depends(get_current_active_user)):
 @router.put("/{gid}/notify")
 async def notify(gid: str, body: NotifyIn, me: str = Depends(get_current_active_user)):
     return await svc.notify(await _db(me), me, gid, body.level)
+
+
+# ------------------------------------------------------------------ 2.3.78
+class EditIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: StrictStr = Field(max_length=4000)
+
+
+class ForwardIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    to_groups: List[StrictStr] = Field(default_factory=list, max_length=5)
+    to_chats: List[StrictStr] = Field(default_factory=list, max_length=5)
+
+
+class FlagIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    not_confirmed: StrictBool
+
+
+class GoingIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    going: StrictBool
+
+
+@router.post("/{gid}/media", status_code=201, description="Photos or a video in a group (2.3.78, chat_media)")
+async def send_media(gid: str, files: List[UploadFile] = File(...), caption: Optional[str] = Form(None, max_length=2000),
+                     client_id: Optional[str] = Form(None, max_length=64), reply_to: Optional[str] = Form(None, max_length=40),
+                     me: str = Depends(get_current_active_user)):
+    from app.api.v1.messages import _read_files
+    db = await _db(me)
+    return await svc.send_media(db, me, gid, await _read_files(files), caption, client_id, reply_to)
+
+
+@router.patch("/{gid}/messages/{mid}")
+async def edit_message(gid: str, mid: str, body: EditIn, me: str = Depends(get_current_active_user)):
+    return await plus.edit(await _db(me), me, gid, mid, body.text)
+
+
+@router.post("/{gid}/messages/{mid}/forward")
+async def forward(gid: str, mid: str, body: ForwardIn, me: str = Depends(get_current_active_user)):
+    return await plus.forward(await _db(me), me, gid, mid, body.to_groups, body.to_chats)
+
+
+@router.put("/{gid}/messages/{mid}/flag")
+async def flag(gid: str, mid: str, body: FlagIn, me: str = Depends(get_current_active_user)):
+    return await plus.flag(await _db(me), me, gid, mid, body.not_confirmed)
+
+
+@router.put("/{gid}/messages/{mid}/going")
+async def going(gid: str, mid: str, body: GoingIn, me: str = Depends(get_current_active_user)):
+    return await plus.going(await _db(me), me, gid, mid, body.going)
+
+
+@router.get("/{gid}/media")
+async def media(gid: str, before: Optional[str] = Query(None, max_length=40), me: str = Depends(get_current_active_user)):
+    return await plus.media_page(await _db(me), me, gid, before)
+
+
+@router.get("/{gid}/search")
+async def search(gid: str, q: str = Query("", max_length=60), me: str = Depends(get_current_active_user)):
+    return await plus.search(await _db(me), me, gid, q)
+
+
+@router.get("/{gid}/card")
+async def card(gid: str, me: str = Depends(get_current_active_user)):
+    """2.3.78: the admins' week in this group."""
+    return await plus.card(await _db(me), me, gid)

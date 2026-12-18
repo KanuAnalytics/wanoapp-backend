@@ -69,7 +69,7 @@ VOICE_MIN_MS = 1000
 VOICE_MAX_MS = 120_500
 VOICE_MAX_BYTES = 480_000          # 2 min at ~24 kbit/s is ~360 KB
 VOICE_FOLDER = "chat-voice"
-REPORT_REASONS = ("spam", "harassment", "hate", "scam", "nudity", "violence", "self_harm", "other")
+REPORT_REASONS = ("spam", "harassment", "hate", "scam", "nudity", "violence", "self_harm", "private_photo", "other")
 
 _LINK = re.compile(
     r"(https?://|www\.|\b[a-z0-9-]+\.(com|net|org|co|io|ly|me|app|info|biz|xyz|link|site|online|ug|ke|ng|tz|za)\b"
@@ -360,6 +360,10 @@ def _shown_text(m: dict) -> str:
         return UNSENT_TEXT
     if m.get("kind") == "voice":
         return VOICE_TEXT_OLD_APP
+    if m.get("kind") in ("photo", "clip"):           # 2.3.78: older apps only show text
+        from app.services import chat_media as cm
+        cap = m.get("text") or ""
+        return f"{cm.old_app_text(m.get('media'))}{(': ' + cap) if cap else ''}"
     return m.get("text") or ""
 
 
@@ -386,13 +390,29 @@ def _msg_out(m: dict, me: ObjectId, posts: dict, replies: Optional[dict] = None)
         out["reply_to"] = (replies or {}).get(m["reply_to"]) or {"id": str(m["reply_to"]), "gone": True}
     if isinstance(m.get("quick"), dict) and not gone:
         out["quick"] = m["quick"]
+    if kind in ("photo", "clip") and not gone:
+        from app.services import chat_media as cm
+        out["media"] = cm.out(m.get("media"))
+        out["caption"] = m.get("text") or None
+    if m.get("scam") and not gone and m.get("sender_id") != me:
+        from app.services import chat_media as cm
+        out["scam"] = {"reason": m["scam"], "label": cm.SCAM_LABEL}
+    if m.get("forwarded") and not gone:
+        out["forwarded"] = True
+        out["forwarded_many"] = int(m.get("forwarded") or 0) >= 5
     return out
+
+
+def _media_text(m: dict) -> str:
+    cap = m.get("text") or ""
+    return ("\U0001F3AC " if m.get("kind") == "clip" else "\U0001F4F7 ") + (cap or ("Video" if m.get("kind") == "clip" else "Photo"))
 
 
 def _snippet(m: dict, me: ObjectId) -> dict:
     gone = m.get("removed") is True or m.get("unsent") is True
     kind = m.get("kind", "text")
-    text = "" if gone else (VOICE_TEXT if kind == "voice" else (m.get("text") or ""))[:120]
+    text = "" if gone else (VOICE_TEXT if kind == "voice" else _media_text(m) if kind in ("photo", "clip")
+                            else (m.get("text") or ""))[:120]
     return {"id": str(m["_id"]), "mine": m.get("sender_id") == me, "kind": kind, "text": text,
             "gone": gone}
 
@@ -440,7 +460,8 @@ async def _reply_target(db, conv: dict, me_oid: ObjectId, reply_to) -> Optional[
 
 
 async def send(db, me_id: str, cid: str, text, post_id, client_id, reply_to=None,
-               voice: Optional[dict] = None, quick_id=None) -> Tuple[dict, bool]:
+               voice: Optional[dict] = None, quick_id=None, media: Optional[list] = None,
+               forwarded: Optional[int] = None, media_scam: Optional[str] = None) -> Tuple[dict, bool]:
     """Returns (message, created). created False = a retry of one already sent.
     voice: an already-stored voice file {audio_key, audio_url, duration_ms, bytes}."""
     me_oid = ObjectId(me_id)
@@ -464,7 +485,7 @@ async def send(db, me_id: str, cid: str, text, post_id, client_id, reply_to=None
         post_oid = _oid(post_id, 404, "Post not found")
         if not await db.videos.find_one(_post_visible_query(post_oid), {"_id": 1}):
             raise HTTPException(status_code=404, detail="Post not found")
-    if not body and post_oid is None and voice is None:
+    if not body and post_oid is None and voice is None and not media:
         raise HTTPException(status_code=400, detail="Write a message")
     other_oid = _other_id(conv, me_oid)
     me = await _user(db, me_oid)
@@ -491,6 +512,8 @@ async def send(db, me_id: str, cid: str, text, post_id, client_id, reply_to=None
         if conv.get("requester") == me_oid:
             if voice is not None:
                 raise HTTPException(status_code=400, detail="You can send voice messages once they accept your request")
+            if media:
+                raise HTTPException(status_code=400, detail="You can send photos and videos once they accept your request")
             if has_link(body):
                 raise HTTPException(status_code=400, detail="Links can't be sent until they accept your request")
             claimed = await db.conversations.find_one_and_update(
@@ -505,7 +528,8 @@ async def send(db, me_id: str, cid: str, text, post_id, client_id, reply_to=None
             accept_now = True
 
     now = _now()
-    kind = "voice" if voice is not None else "post" if post_oid else "text"
+    kind = "voice" if voice is not None else "post" if post_oid else (
+        ("clip" if any(i.get("type") == "clip" for i in media) else "photo") if media else "text")
     doc = {"conversation_id": conv["_id"], "sender_id": me_oid, "kind": kind,
            "text": body, "created_at": now}
     if post_oid:
@@ -516,6 +540,12 @@ async def send(db, me_id: str, cid: str, text, post_id, client_id, reply_to=None
         doc["reply_to"] = reply_oid
     if quick is not None:
         doc["quick"] = quick
+    if media:
+        doc["media"] = media
+        if media_scam:
+            doc["scam"] = media_scam
+    if forwarded:
+        doc["forwarded"] = int(forwarded)
     if client_id is not None:
         doc["client_id"] = client_id
     if swallowed:
@@ -527,7 +557,7 @@ async def send(db, me_id: str, cid: str, text, post_id, client_id, reply_to=None
         return (await _out_many(db, conv["_id"], [prev], me_oid))[0], False
     doc["_id"] = res.inserted_id
     last = {"id": res.inserted_id, "sender": me_oid, "kind": doc["kind"],
-            "text": VOICE_TEXT if voice is not None else body[:200], "at": now}
+            "text": VOICE_TEXT if voice is not None else _media_text(doc) if media else body[:200], "at": now}
     if swallowed:
         # Only the sender's own view moves on; the other person never sees it.
         await db.conversations.update_one({"_id": conv["_id"]}, {"$set": {f"m.{me_oid}.last_sent_at": now}})
@@ -538,7 +568,7 @@ async def send(db, me_id: str, cid: str, text, post_id, client_id, reply_to=None
         if accept_now:
             upd["$set"]["state"] = "active"
         await db.conversations.update_one({"_id": conv["_id"]}, upd)
-        push_text = VOICE_TEXT if voice is not None else body
+        push_text = VOICE_TEXT if voice is not None else _media_text(doc) if media else body
         if quick is not None:
             push_text = f"Replied to your {'card' if quick.get('kind') == 'card' else 'voice note'}: {body}"
         _push_later(db, conv["_id"], me, other, push_text, post_oid is not None,
@@ -673,9 +703,26 @@ async def page(db, me_id: str, cid: str, limit: int, before: Optional[str],
            "next_before": str(rows[-1]["_id"]) if more and rows else None,
            "seen_up_to": str(seen) if seen else None, "typing": typing,
            "status": _status(conv, me_oid), "other": _public_user(other)}
+    # 2.3.78 ("groups_more"): a stranger's request says whether they really run a group you're in
+    if out["status"] == "request_received" and await _feature_on(db, "groups_more"):
+        out["stranger"] = await _stranger_note(db, me_oid, other_oid)
     if plus:
         out["sync"] = sync
     return out
+
+
+async def _stranger_note(db, me: ObjectId, other: ObjectId) -> dict:
+    mine = [r["group_id"] async for r in db.group_members.find({"user_id": me, "state": "member"}, {"group_id": 1})]
+    runs = None
+    if mine:
+        r = await db.group_members.find_one({"user_id": other, "state": "member", "group_id": {"$in": mine},
+                                             "role": {"$in": ["owner", "admin"]}}, {"group_id": 1})
+        if r:
+            g = await db.groups.find_one({"_id": r["group_id"]}, {"name": 1})
+            runs = (g or {}).get("name")
+    return {"admin_of": runs,
+            "text": (f"Admin of {runs}. Wano never asks for money." if runs else
+                     "Not an admin of any group you're in. Wano never asks for money: never pay a stranger.")}
 
 
 async def mark_read(db, me_id: str, cid: str) -> dict:
@@ -854,7 +901,10 @@ async def unsend(db, me_id: str, mid: str) -> dict:
     # The text stays on our side for KEEP_ORIGINALS_DAYS (for reports), never shown.
     await db.messages.update_one(
         {"_id": msg["_id"], "sender_id": me_oid, "removed": {"$ne": True}, "unsent": {"$ne": True}},
-        {"$set": {"unsent": True, "unsent_at": now, "updated_at": now}, "$unset": {"reactions": ""}})
+        {"$set": {"unsent": True, "unsent_at": now, "updated_at": now}, "$unset": {"reactions": "", "media": ""}})
+    if msg.get("media"):
+        from app.services import chat_media as cm
+        await cm.drop(msg["media"])
     if not msg.get("hidden_from"):
         await _set_last_text(db, conv, msg["_id"], UNSENT_TEXT, "text")
     return await _fresh_out(db, conv, msg["_id"], me_oid)
@@ -897,6 +947,38 @@ async def send_voice(db, me_id: str, cid: str, data: bytes, duration_ms: int, cl
     if not created:
         await _drop_audio(key)          # a retry of one already sent: this copy isn't needed
     return out, created
+
+
+async def send_media(db, me_id: str, cid: str, files, caption=None, client_id=None, reply_to=None) -> Tuple[dict, bool]:
+    """2.3.78 ("chat_media"): photos or one clip in a chat, checked and cleaned by chat_media."""
+    from app.services import chat_media as cm
+    me_oid = ObjectId(me_id)
+    conv = await _conv_for(db, cid, me_oid)
+    if isinstance(client_id, str):
+        prev = await db.messages.find_one({"sender_id": me_oid, "client_id": client_id})
+        if prev:
+            return (await _out_many(db, conv["_id"], [prev], me_oid))[0], False
+    if conv.get("state") in ("request", "declined") and conv.get("requester") == me_oid:
+        raise HTTPException(status_code=400, detail="You can send photos and videos once they accept your request")
+    me = await _user(db, me_oid)
+    _check_pair(me, await _user(db, _other_id(conv, me_oid)))
+    await cm.require(db, await db.users.find_one({"_id": me_oid}, {"staff_role": 1, "user_type": 1, "is_active": 1,
+                                                                   "media_locked": 1}))
+    items, why = await cm.prepare(db, me, files)
+    try:
+        out, created = await send(db, me_id, cid, caption or None, None, client_id, reply_to=reply_to,
+                                  media=items, media_scam=why)
+    except BaseException:
+        await cm.drop(items)
+        raise
+    if not created:
+        await cm.drop(items)
+    return out, created
+
+
+async def send_media_items(db, me_id: str, cid: str, items: list, caption=None, forwarded: Optional[int] = None):
+    """Forwarding photos someone already sent (no new upload): the items point at the original files."""
+    return await send(db, me_id, cid, caption or None, None, None, media=items, forwarded=forwarded)
 
 
 async def _drop_audio(key: str) -> bool:
@@ -958,6 +1040,11 @@ async def report(db, me_id: str, mid: str, reason: str) -> Tuple[dict, bool]:
         return {"reported": True}, False
 
 
+def _admin_media(items):
+    from app.services import chat_media as cm
+    return cm.out(items)
+
+
 async def admin_reports(db, limit: int = 50) -> List[dict]:
     rows = await db.message_reports.find({"status": "open"}).sort("created_at", -1).limit(limit).to_list(limit)
     out = []
@@ -978,6 +1065,7 @@ async def admin_reports(db, limit: int = 50) -> List[dict]:
                          "kind": m.get("kind", "text"), "unsent": m.get("unsent") is True,
                          "edits": [e.get("text") for e in (m.get("edits") or []) if isinstance(e, dict)],
                          "audio_url": m.get("audio_url") if m.get("kind") == "voice" else None,
+                         "media": _admin_media(m.get("media")),
                          "from": (users.get(m.get("sender_id")) or {}).get("username"),
                          "at": m.get("created_at"), "reported": m["_id"] == msg["_id"]}
         out.append({"id": str(r["_id"]), "reason": r.get("reason"), "created_at": r.get("created_at"),
@@ -992,8 +1080,12 @@ async def admin_act(db, report_id: str, action: str) -> dict:
     if not r:
         raise HTTPException(status_code=404, detail="Report not found")
     if action == "remove":
-        await db.messages.update_one({"_id": r["message_id"]},
-                                     {"$set": {"removed": True, "text": "", "removed_at": _now()}})
+        gone = await db.messages.find_one_and_update({"_id": r["message_id"]},
+                                                     {"$set": {"removed": True, "text": "", "removed_at": _now()},
+                                                      "$unset": {"media": ""}})
+        if gone and gone.get("media"):
+            from app.services import chat_media as cm
+            await cm.drop(gone["media"])
         conv = await db.conversations.find_one({"_id": r["conversation_id"]}, {"last_message": 1})
         if conv and (conv.get("last_message") or {}).get("id") == r["message_id"]:
             await db.conversations.update_one({"_id": conv["_id"]}, {"$set": {"last_message.text": ""}})

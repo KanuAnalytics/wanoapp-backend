@@ -227,6 +227,11 @@ const FEATURES = {
   recombee_eu: ["For You from Europe (Recombee)", "For You asks the new EU Recombee database (about 4x faster from our server) instead of the US one. Every write still goes to both, so turning it off goes straight back with nothing lost. If the EU database can't answer, the US one does. Check: GET /api/v1/recombee/health (answering: eu-west). Works for every app version."],
   groups_staff: ["Groups: staff preview", "While Groups is off, Wano's staff accounts (admins and moderators) can use groups in the live app to try them; everyone else still sees nothing. Needs app 2.3.76 (older apps only show groups when Groups itself is on)."],
   groups_safety: ["Groups: safety after the pressure tests", "Server now, app 2.3.77 shows the new parts. Scam strikes count across every group (3 in a day mutes the sender in all their groups); a new member's first day is 5 messages an hour; slow mode; a Hello card with each group's rules; new members start on Mentions and replies; bulk approve; every report gets an answer the reporter sees; 2 people's \"may be under 18\" reports pause the account from groups until staff look. Off: as before."],
+  chat_media: ["Photos and videos in chats (app 2.3.78)", "Groups and DMs: up to 10 photos or one video (60 s) at a time. The server re-saves every file clean (no location or camera data), checks nudity, reads words and QR codes in pictures for the scam shield, refuses known child-abuse pictures (Abuse picture check), and deletes files when messages or accounts go. No photos in a group member's first day; 30 photos and 6 videos an hour. Until the Abuse picture check is ready, only Wano staff can send photos and videos. On mobile data they load on tap."],
+  groups_more: ["Groups: more tools (app 2.3.78)", "Edit your message (15 min), forward to up to 5 chats (Forwarded / Shared many times), admins mark Not confirmed, events with I'm going and a reminder, a media tab, search, @mention list (5 a message, @everyone for admins), the admins' week card, report reasons including This is me / private photo, and a note on a stranger's DM request. Off: 2.3.77."],
+  groups_prompt: ["Groups: Wano's question of the week", "Every Monday @WanoTeam asks one question in each of Wano's own groups (country, diaspora, football, music, other). Server only."],
+  groups_roundup: ["Groups: daily round-up", "From 17:00 UTC, members on Mentions and replies get one notification a day: 12 new messages today in Kenya on Wano (only when 3 or more). Server only."],
+  abuse_hash: ["Abuse picture check (PhotoDNA)", "Checks every chat photo and video against Microsoft PhotoDNA's list of known child-abuse pictures. Needs the PHOTODNA_KEY from Microsoft on the server first. While it's on and Microsoft can't be reached, photos are refused. Turning this on lets everyone (not only staff) send photos and videos when Photos and videos in chats is on."],
   settings_tidy: ["Tidy Settings (app 2.3.76 build 235+)", "Moves Find friends, Wano points, Top creators, Challenges, Trending sounds, Your city, Requests to film and Show me out of Settings to where people look for them: Profile (Find friends button, points chip), Explore (Top creators, Challenges, Sounds, Your city) and the Inbox (Requests to film, Show me). Settings keeps only settings. Off: everything stays in Settings as before."],
   groups_live: ["Groups: reactions, replies, polls, pins", "App 2.3.77: react with one of six emoji, reply to a message, polls (2-4 answers, 1 or 7 days), one pinned message per group, and Today in this group (what's new since you last looked). Off: those calls return 404 and older apps never see them."],
   groups_v2: ["Groups: new look", "App 2.3.76: groups and chats together in one Inbox, a + New sheet (message, start a group from an idea, find one near you), groups near you with recent videos, 'Ask to join' wording, and under a video its creator shared in a listed group, 'Shared in a group · Ask to join'. Only shows where Groups is available (Groups on, or staff with the preview). Off: 2.3.75's screens."],
@@ -506,7 +511,8 @@ const RENDER = {
             el("span", { class: "muted", text: `@${(rep.sender && rep.sender.username) || "?"} reported by @${(rep.reporter && rep.reporter.username) || "?"}` })),
           ...(rep.context || []).map((m) => el("div", { class: "small", style: `padding: 3px 8px; border-radius: 6px; margin: 2px 0;${m.reported ? " background: #FFF4E5; font-weight: 600;" : ""}`,
             text: `@${m.from || "?"}: ${m.kind === "voice" ? "[voice message]" : m.kind === "post" && !m.text ? "[shared a post]" : (m.text || "[removed]")}${m.unsent ? "  (deleted by sender)" : ""}${(m.edits || []).length ? `  (edited; before: ${m.edits.map((t) => JSON.stringify(t)).join(", ")})` : ""}` },
-              m.kind === "voice" && safeUrl(m.audio_url) ? el("audio", { controls: true, preload: "none", src: safeUrl(m.audio_url) }) : null))),
+              m.kind === "voice" && safeUrl(m.audio_url) ? el("audio", { controls: true, preload: "none", src: safeUrl(m.audio_url) }) : null,
+              blurredMedia(m.media)))),
         el("td", { style: "text-align: right; white-space: nowrap; vertical-align: top;" },
           el("button", { class: "btn secondary small", text: "Dismiss", onclick: (e) => decide(e.target, rep, "dismiss") }), " ",
           el("button", { class: "btn ghost-danger small", text: "Remove", onclick: (e) => decide(e.target, rep, "remove") })))))) :
@@ -1904,7 +1910,7 @@ const RENDER = {
       el("div", { class: "card" }, el("h3", { text: `Reports (${num(v.reports.length)})` + (v.oldest_open_hours ? ` · oldest ${v.oldest_open_hours} h` : "") }),
         el("p", { class: "small muted", text: "Every report gets an answer the reporter can read in the app (with Groups safety on, they also get a notification). Removed hides the message for everyone; Kept shows it again if reports had hidden it. For \"May be under 18\", Kept lets the person back into groups; if they really are under 18, change their birthday in Users." }),
         v.reports.length ? el("table", {}, el("tbody", {}, ...v.reports.map((x) => el("tr", {}, el("td", { text: x.group || "–" }),
-          el("td", { text: REASON[x.reason] || ((x.auto ? "Scam shield: " : "") + (x.reason || "")) }), el("td", { class: "small muted", text: x.text || (x.about_user ? "Account " + x.about_user : "") }),
+          el("td", { text: REASON[x.reason] || ((x.auto ? "Scam shield: " : "") + (x.reason || "")) }), el("td", { class: "small muted" }, el("div", { text: x.text || (x.about_user ? "Account " + x.about_user : "") }), blurredMedia(x.media)),
           el("td", { style: "text-align: right; white-space: nowrap;" }, answer(x, "removed", x.reason === "under_18" ? "Keep paused" : "Remove it"), answer(x, "kept", x.reason === "under_18" ? "Let back in" : "Keep it"))))))
           : el("div", { class: "empty", text: "No open reports." })),
       el("div", { class: "card" }, el("h3", { text: `All groups (${num(r.groups.length)})` }),
@@ -2068,6 +2074,20 @@ const RENDER = {
 };
 
 
+
+// Reported chat photos and videos (2.3.78): blurred until a staff member clicks, so nobody sees a bad picture by accident.
+function blurredMedia(items) {
+  if (!Array.isArray(items) || !items.length) return null;
+  return el("div", { class: "row", style: "gap: 6px; margin-top: 6px; flex-wrap: wrap;" }, ...items.map((it) => {
+    const src = safeUrl(it.thumb || it.url);
+    if (!src) return null;
+    const img = el("img", { src, alt: it.type === "clip" ? "Reported video (poster)" : "Reported photo",
+      style: "width: 96px; height: 96px; object-fit: cover; border-radius: 8px; filter: blur(14px); cursor: pointer;" });
+    img.onclick = () => { img.style.filter = img.style.filter ? "" : "blur(14px)"; };
+    const link = it.type === "clip" && safeUrl(it.url) ? el("a", { href: safeUrl(it.url), target: "_blank", rel: "noopener", class: "small", text: "Open video" }) : null;
+    return el("div", { style: "display: grid; gap: 2px;" }, img, link);
+  }), el("span", { class: "small muted", text: "Click a picture to see it." }));
+}
 
 // ------------------------------------------------------------ Groups: countries (Dec 2026, no build needed)
 const FLAG_COLOURS = {

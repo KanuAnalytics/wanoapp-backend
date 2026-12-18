@@ -28,6 +28,7 @@ country group from a language template (en, fr, pt, sw) with a picture drawn
 in the Admin page. A group's "countries" decide who sees it under "Near you".
 """
 
+import asyncio
 import re
 from datetime import datetime, timedelta
 from typing import List, Optional
@@ -233,7 +234,12 @@ async def answer(db, admin_id: str, rid: str, outcome: str, note: Optional[str])
         await db.group_messages.update_one({"_id": r["message_id"], "removed_by_wano": {"$ne": True}},
                                            {"$unset": {"hidden": ""}})
     if outcome == "removed" and r.get("message_id"):
-        await db.group_messages.update_one({"_id": r["message_id"]}, {"$set": {"hidden": True, "removed_by_wano": True}})
+        gone = await db.group_messages.find_one_and_update({"_id": r["message_id"]},
+                                                           {"$set": {"hidden": True, "removed_by_wano": True},
+                                                            "$unset": {"media": ""}})
+        if gone and gone.get("media"):
+            from app.services import chat_media as cm
+            await cm.drop(gone["media"])
     if r.get("reason") == "under_18" and r.get("target_id") and outcome == "kept":
         await db.users.update_one({"_id": r["target_id"]}, {"$unset": {"groups_paused": "", "groups_paused_at": ""}})
     if await on(db, SAFETY):
@@ -259,9 +265,13 @@ async def forget_user(db, uid) -> dict:
     uid = uid if isinstance(uid, ObjectId) else ObjectId(str(uid))
     from app.services import messages as dm
     n = 0
-    async for m in db.group_messages.find({"sender_id": uid, "deleted": {"$ne": True}}, {"voice": 1}):
+    from app.services import chat_media as cm
+    async for m in db.group_messages.find({"sender_id": uid, "deleted": {"$ne": True}}, {"voice": 1, "media": 1}):
         await db.group_messages.update_one({"_id": m["_id"]}, {"$set": {"deleted": True, "deleted_by": uid},
-                                                               "$unset": {"text": "", "voice": "", "poll": ""}})
+                                                               "$unset": {"text": "", "voice": "", "poll": "",
+                                                                          "media": "", "event": ""}})
+        if m.get("media"):
+            await cm.drop(m["media"])
         key = (m.get("voice") or {}).get("audio_key")
         if key:
             try:
@@ -269,6 +279,10 @@ async def forget_user(db, uid) -> dict:
             except Exception:
                 pass
         n += 1
+    # their photos and videos in DMs go too (2.3.78): the words of DMs stay as before, the files don't
+    async for m in db.messages.find({"sender_id": uid, "media": {"$exists": True}}, {"media": 1}):
+        await db.messages.update_one({"_id": m["_id"]}, {"$unset": {"media": ""}, "$set": {"unsent": True}})
+        await cm.drop(m["media"])
     k = str(uid)
     await db.group_messages.update_many({f"reactions.{k}": {"$exists": True}}, {"$unset": {f"reactions.{k}": ""}})
     await db.group_messages.update_many({f"poll.votes.{k}": {"$exists": True}}, {"$unset": {f"poll.votes.{k}": ""}})
@@ -515,3 +529,378 @@ async def set_countries(db, gid: str, ccs) -> dict:
         raise HTTPException(status_code=409, detail=f"{taken[0]} already has {serves[taken[0]]['name']}")
     await db.groups.update_one({"_id": g["_id"]}, {"$set": {"countries": ccs}})
     return {"id": gid, "countries": ccs}
+
+
+# ================================================================== 2.3.78 ("groups_more", OFF)
+# Mentions with limits, edit, forward (5 chats at most, "Shared many times"),
+# "Not confirmed", events with "I'm going" and a reminder, the media tab,
+# search, the weekly admin card; Wano's weekly prompt ("groups_prompt") and the
+# daily round-up for quiet members ("groups_roundup") run in groups_loop.
+MORE = "groups_more"
+PROMPT = "groups_prompt"
+ROUNDUP = "groups_roundup"
+MENTIONS_MAX = 5
+EDIT_MINUTES, EDITS_MAX = 15, 5
+FORWARD_TO_MAX = 5
+FORWARD_MANY = 5
+EVENT_TITLE, EVENT_PLACE = 100, 120
+_MENTION = re.compile(r"@([A-Za-z0-9_.]{2,30})")
+_EVERYONE = re.compile(r"@(everyone|all)\b", re.I)
+
+
+async def check_mentions(db, text, m: dict):
+    """Members: up to MENTIONS_MAX people a message; @everyone / @all only for admins."""
+    if not isinstance(text, str) or "@" not in text or not await on(db, MORE):
+        return
+    admin = m.get("role") in ("owner", "admin")
+    if _EVERYONE.search(text) and not admin:
+        raise HTTPException(status_code=403, detail="Only admins can mention everyone")
+    names = {n.lower() for n in _MENTION.findall(text) if n.lower() not in ("everyone", "all")}
+    if len(names) > MENTIONS_MAX and not admin:
+        raise HTTPException(status_code=422, detail=f"Mention up to {MENTIONS_MAX} people in one message")
+
+
+def clean_event(e, admin: bool) -> dict:
+    from app.services import comment_guard
+    if not isinstance(e, dict):
+        raise HTTPException(status_code=422, detail="Add the event's name and time")
+    title = g_._clean(e.get("title"), EVENT_TITLE, "event name", 3)
+    place = g_._clean(e.get("place"), EVENT_PLACE, "place", 0) if e.get("place") else ""
+    link = e.get("link") or ""
+    try:
+        starts = datetime.fromisoformat(str(e.get("starts_at")).replace("Z", "+00:00")).replace(tzinfo=None)
+    except Exception:
+        raise HTTPException(status_code=422, detail="Pick a date and time")
+    now = _now()
+    if not (now - timedelta(minutes=5) <= starts <= now + timedelta(days=365)):
+        raise HTTPException(status_code=422, detail="Pick a time in the next year")
+    for t in (title, place):
+        if t and (g_.scam_reason(t) or comment_guard.has_link(t)):
+            raise HTTPException(status_code=422, detail="Events can't ask for money, numbers or links")
+    if link:
+        if not admin:
+            raise HTTPException(status_code=403, detail="Only admins can add a link to an event")
+        if not isinstance(link, str) or not link.startswith("https://") or len(link) > 300 or g_.scam_reason(link):
+            raise HTTPException(status_code=422, detail="That link can't be used")
+    return {"title": title, "place": place, "link": link or None, "starts_at": starts, "going": {}}
+
+
+def event_out(e, me: ObjectId) -> Optional[dict]:
+    if not isinstance(e, dict):
+        return None
+    going = e.get("going") or {}
+    st = e.get("starts_at")
+    return {"title": e.get("title"), "place": e.get("place") or None, "link": e.get("link"),
+            "starts_at": st.isoformat() + "Z" if isinstance(st, datetime) else None,
+            "going": sum(1 for v in going.values() if v), "mine": bool(going.get(str(me))),
+            "past": isinstance(st, datetime) and st < _now()}
+
+
+async def _more(db):
+    if not await on(db, MORE):
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+async def going(db, me_id: str, gid: str, mid: str, yes: bool) -> dict:
+    await _more(db)
+    me, g, m = await g_._need(db, gid, me_id)
+    msg = await db.group_messages.find_one({"_id": g_._oid(mid), "group_id": g["_id"], "kind": "event",
+                                            "deleted": {"$ne": True}, "hidden": {"$ne": True}})
+    if not msg:
+        raise HTTPException(status_code=404, detail="Not found")
+    k = f"event.going.{me['_id']}"
+    await db.group_messages.update_one({"_id": msg["_id"]}, {"$set": {k: True}} if yes else {"$unset": {k: ""}})
+    return await g_._one(db, await db.group_messages.find_one({"_id": msg["_id"]}), me["_id"])
+
+
+async def edit(db, me_id: str, gid: str, mid: str, text) -> dict:
+    """Your own text (or caption) for EDIT_MINUTES, EDITS_MAX times; the original kept privately for reports."""
+    from app.services import comment_guard
+    await _more(db)
+    me, g, m = await g_._need(db, gid, me_id)
+    msg = await db.group_messages.find_one({"_id": g_._oid(mid), "group_id": g["_id"], "sender_id": me["_id"],
+                                            "deleted": {"$ne": True}, "hidden": {"$ne": True}})
+    if not msg or msg.get("kind") not in ("text", "photo", "clip", "post"):
+        raise HTTPException(status_code=404, detail="Not found")
+    now = _now()
+    mu = m.get("muted_until")
+    if isinstance(mu, datetime) and mu > now:
+        raise HTTPException(status_code=403, detail="You're muted in this group for now")
+    if msg["created_at"] < now - timedelta(minutes=EDIT_MINUTES) or len(msg.get("edits") or []) >= EDITS_MAX:
+        raise HTTPException(status_code=409, detail=f"Messages can be edited for {EDIT_MINUTES} minutes")
+    t = g_._clean(text, g_.TEXT_MAX, "message")
+    new = (now - (m.get("joined_at") or now)) < timedelta(hours=g_.NEW_MEMBER_HOURS) and m["role"] == "member"
+    if comment_guard.has_link(t) and ((g.get("links_off") and m["role"] == "member") or new):
+        raise HTTPException(status_code=403, detail="Links can't be added here")
+    if new and g_._PHONE.search(t):
+        raise HTTPException(status_code=403, detail="New members can share numbers after 24 hours")
+    await check_mentions(db, t, m)
+    s = {"text": t, "edited_at": now}
+    why = g_.scam_reason(t)
+    if why and not msg.get("scam"):
+        s["scam"] = {"reason": why, "label": "Be careful: this message asks for money or personal contact. "
+                                             "Wano never asks for money in groups."}
+    await db.group_messages.update_one({"_id": msg["_id"]}, {"$set": s, "$push": {"edits": {"text": msg.get("text"), "at": now}}})
+    if why and not msg.get("scam"):
+        await strike_everywhere(db, g, me, now) or await g_._strike(db, g, me, m, now)
+    return await g_._one(db, await db.group_messages.find_one({"_id": msg["_id"]}), me["_id"])
+
+
+async def forward(db, me_id: str, gid: str, mid: str, to_groups: List[str], to_chats: List[str]) -> dict:
+    """To at most FORWARD_TO_MAX chats; copies say "Forwarded", and "Shared many times" once a message has
+    travelled FORWARD_MANY hops. Photos are shared, not copied (deleting the original removes them everywhere)."""
+    from app.services import messages as dm
+    await _more(db)
+    me, g, m = await g_._need(db, gid, me_id)
+    targets = list(dict.fromkeys(to_groups or [])), list(dict.fromkeys(to_chats or []))
+    if not 1 <= len(targets[0]) + len(targets[1]) <= FORWARD_TO_MAX:
+        raise HTTPException(status_code=422, detail=f"Forward to 1 to {FORWARD_TO_MAX} chats")
+    msg = await db.group_messages.find_one({"_id": g_._oid(mid), "group_id": g["_id"], "deleted": {"$ne": True},
+                                            "hidden": {"$ne": True}})
+    if not msg or msg.get("kind") not in ("text", "post", "photo", "clip") or msg.get("scam"):
+        raise HTTPException(status_code=404, detail="This message can't be forwarded")
+    chain = int(msg.get("forward_chain") or 0) + 1
+    await db.group_messages.update_one({"_id": msg["_id"]}, {"$inc": {"forwarded_count": 1}})
+    sent = 0
+    for tg in targets[0]:
+        tme, tgrp, tm = await g_._need(db, tg, me_id)
+        if tgrp["_id"] == g["_id"]:
+            continue
+        doc = {"group_id": tgrp["_id"], "sender_id": me["_id"], "created_at": _now(), "role": tm["role"],
+               "client_id": None, "reports": [], "kind": msg["kind"], "forwarded": True, "forward_chain": chain,
+               "forwarded_from": msg["_id"]}
+        for k in ("text", "post_id"):
+            if msg.get(k):
+                doc[k] = msg[k]
+        if msg.get("media"):
+            doc["media"] = [{**i, "borrowed": True} for i in msg["media"]]
+        if g_.scam_reason(doc.get("text") or ""):
+            continue
+        if tgrp.get("admins_only_post") and tm["role"] == "member":
+            continue
+        mu = tm.get("muted_until")
+        if isinstance(mu, datetime) and mu > _now():
+            continue
+        if doc.get("media") and tm["role"] == "member" and \
+                _now() - (tm.get("joined_at") or _now()) < timedelta(hours=g_.NEW_MEMBER_HOURS):
+            continue                       # the day-one rule holds for forwarded photos too
+        if doc.get("text") and tm["role"] == "member" and _now() - (tm.get("joined_at") or _now()) < \
+                timedelta(hours=g_.NEW_MEMBER_HOURS) and (g_._PHONE.search(doc["text"]) or "http" in doc["text"].lower()):
+            continue
+        await db.group_messages.insert_one(doc)
+        g_._push_later(db, tgrp, me, doc)
+        sent += 1
+    for cid in targets[1]:
+        if msg.get("media"):
+            await dm.send_media_items(db, me_id, cid, [{**i, "borrowed": True} for i in msg["media"]],
+                                      msg.get("text"), forwarded=chain)
+        else:
+            await dm.send(db, me_id, cid, msg.get("text") or None, str(msg["post_id"]) if msg.get("post_id") else None, None)
+        sent += 1
+    return {"sent": sent}
+
+
+async def flag(db, me_id: str, gid: str, mid: str, not_confirmed: bool) -> dict:
+    await _more(db)
+    me, g, m = await g_._need(db, gid, me_id, admin=True)
+    r = await db.group_messages.update_one({"_id": g_._oid(mid), "group_id": g["_id"]},
+                                           {"$set": {"not_confirmed": True, "flagged_by": me["_id"]}} if not_confirmed
+                                           else {"$unset": {"not_confirmed": "", "flagged_by": ""}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="Not found")
+    return {"not_confirmed": not_confirmed}
+
+
+async def media_page(db, me_id: str, gid: str, before: Optional[str] = None, limit: int = 60) -> dict:
+    """The media tab: photos, videos and shared Wano posts, newest first."""
+    await _more(db)
+    me, g, m = await g_._need(db, gid, me_id)
+    from app.services import chat_media as cm
+    q = {"group_id": g["_id"], "kind": {"$in": ["photo", "clip", "post"]}, "deleted": {"$ne": True}, "hidden": {"$ne": True}}
+    if before:
+        q["_id"] = {"$lt": g_._oid(before)}
+    blocked = g_._ids(me.get("blocked_users"))
+    rows = [r for r in await db.group_messages.find(q).sort("_id", -1).limit(limit).to_list(limit) if r["sender_id"] not in blocked]
+    posts = await g_._posts_for(db, [r.get("post_id") for r in rows])
+    items = []
+    for r in rows:
+        if r.get("media"):
+            for i in cm.out(r["media"]) or []:
+                items.append({"message_id": str(r["_id"]), **i})
+        elif r.get("post_id") in posts:
+            p = posts[r["post_id"]]
+            items.append({"message_id": str(r["_id"]), "type": "post", "post_id": p["id"], "thumb": p["thumbnail"]})
+    return {"items": items, "more": len(rows) == limit, "next_before": str(rows[-1]["_id"]) if rows else None}
+
+
+async def search(db, me_id: str, gid: str, q: str) -> dict:
+    await _more(db)
+    me, g, m = await g_._need(db, gid, me_id)
+    q = " ".join((q or "").split())[:60]
+    if len(q) < 2:
+        return {"messages": [], "members": []}
+    rx = {"$regex": re.escape(q), "$options": "i"}
+    blocked = g_._ids(me.get("blocked_users"))
+    rows = [r for r in await db.group_messages.find({"group_id": g["_id"], "text": rx, "deleted": {"$ne": True},
+                                                     "hidden": {"$ne": True}}).sort("_id", -1).limit(30).to_list(30)
+            if r["sender_id"] not in blocked]
+    msgs = [await g_._one(db, r, me["_id"]) for r in rows]
+    ids = [x["user_id"] async for x in db.group_members.find({"group_id": g["_id"], "state": "member"}, {"user_id": 1})]
+    people = await db.users.find({"_id": {"$in": ids}, "$or": [{"username": rx}, {"display_name": rx}]},
+                                 {"username": 1, "display_name": 1, "profile_picture": 1}).limit(20).to_list(20)
+    return {"messages": msgs, "members": [{"id": str(p["_id"]), "username": p.get("username"),
+                                           "display_name": p.get("display_name"),
+                                           "profile_picture": p.get("profile_picture")} for p in people]}
+
+
+async def card(db, me_id: str, gid: str) -> dict:
+    """The admins' week: new and active members, posts, reports handled, the top post, one suggestion."""
+    await _more(db)
+    me, g, m = await g_._need(db, gid, me_id, admin=True)
+    week = _now() - timedelta(days=7)
+    new = await db.group_members.count_documents({"group_id": g["_id"], "state": "member", "joined_at": {"$gte": week}})
+    rows = await db.group_messages.find({"group_id": g["_id"], "created_at": {"$gte": week}, "deleted": {"$ne": True}},
+                                        {"sender_id": 1, "kind": 1, "reactions": 1, "poll": 1, "text": 1, "media": 1,
+                                         "event": 1, "post_id": 1}).to_list(5000)
+    active = len({r["sender_id"] for r in rows})
+    videos = sum(1 for r in rows if r.get("kind") in ("post", "clip"))
+    handled = await db.group_reports.count_documents({"group_id": g["_id"], "answered_at": {"$gte": week}})
+    top = max(rows, key=_score, default=None)
+    if not rows:
+        tip = "Nobody posted this week: start with a poll or a question."
+    elif not videos:
+        tip = "No videos this week: share a Wano video to get people talking."
+    elif new and active < 3:
+        tip = "New people joined: welcome them by name."
+    else:
+        tip = "Pin the best post of the week so new members see it."
+    return {"new_members": new, "active_members": active, "messages": len(rows), "videos": videos,
+            "reports_handled": handled, "top": (await g_._one(db, top, me["_id"])) if top and _score(top) else None,
+            "tip": tip}
+
+
+# ------------------------------------------------------------------ the loop: reminders, prompts, round-ups
+PROMPTS = {
+    "country": ["What did you eat today? Show us.", "Which song is playing everywhere where you are right now?",
+                "Show us your street this week.", "What's one word from home that people abroad always get wrong?",
+                "Best market in your town, and what to buy there?", "Who's the funniest creator from home right now?"],
+    "home_abroad": ["What do you miss most from home this week?", "Where do you find food from home where you live?",
+                    "One tip for someone who just arrived where you live?", "Show us your city this week."],
+    "football": ["Who's your player of the week?", "Prediction for the next big match?", "Best goal you saw this week?"],
+    "music": ["Which new song are you playing on repeat?", "One song everyone should hear this week?",
+              "Show us your best dance move this week."],
+    "other": ["What made you smile this week?", "Share a video that feels like home.", "What are you watching on Wano TV?"],
+}
+
+
+def _prompt_for(g: dict, week: int) -> str:
+    if g.get("countries") or (g.get("starter") and g.get("topic") == "other" and g.get("name") not in g_.STARTERS_FOR_EVERYONE):
+        kind = "country"
+    else:
+        kind = g.get("topic") if g.get("topic") in PROMPTS else "other"
+    lst = PROMPTS.get(kind) or PROMPTS["other"]
+    return lst[week % len(lst)]
+
+
+async def _official(db) -> Optional[dict]:
+    return await db.users.find_one({"official": True, "is_active": True}, {"_id": 1, "username": 1}, sort=[("_id", 1)])
+
+
+async def weekly_prompts(db, now: Optional[datetime] = None) -> int:
+    """Monday: Wano asks each of its own groups one question (groups_prompt)."""
+    now = now or _now()
+    if not await on(db, PROMPT):
+        return 0
+    week = int(now.strftime("%G%V"))
+    owner = await _official(db)
+    if not owner:
+        return 0
+    n = 0
+    async for g in db.groups.find({"starter": True, "state": "active", "last_prompt_week": {"$ne": week}}):
+        text = f"Question of the week: {_prompt_for(g, week)}"
+        doc = {"group_id": g["_id"], "sender_id": owner["_id"], "created_at": now, "role": "owner", "kind": "text",
+               "text": text, "reports": [], "client_id": None, "prompt": True}
+        await db.group_messages.insert_one(doc)
+        await db.groups.update_one({"_id": g["_id"]}, {"$set": {"last_prompt_week": week}})
+        g_._push_later(db, g, owner, doc)
+        n += 1
+    return n
+
+
+async def event_reminders(db, now: Optional[datetime] = None) -> int:
+    """An hour before an event, the people going get one notification."""
+    from app.services import growth_notifications as gn
+    now = now or _now()
+    if not await on(db, MORE):
+        return 0
+    n = 0
+    async for msg in db.group_messages.find({"kind": "event", "deleted": {"$ne": True}, "reminded": {"$ne": True},
+                                             "event.starts_at": {"$gte": now, "$lte": now + timedelta(hours=1)}}):
+        await db.group_messages.update_one({"_id": msg["_id"]}, {"$set": {"reminded": True}})
+        g = await db.groups.find_one({"_id": msg["group_id"], "state": "active"}, {"name": 1})
+        if not g:
+            continue
+        for uid, yes in ((msg.get("event") or {}).get("going") or {}).items():
+            if not yes or not ObjectId.is_valid(uid):
+                continue
+            u = await db.users.find_one({"_id": ObjectId(uid)}, {"expo_push_tokens": 1})
+            for t in gn._tokens(u or {}):
+                await gn._send_one(t, f"Starting soon: {msg['event'].get('title')}", {"type": "group_message",
+                                   "group_id": str(g["_id"])}, g["name"])
+            n += 1
+    return n
+
+
+async def roundups(db, now: Optional[datetime] = None) -> int:
+    """Once a day (from 17:00 UTC): members on "Mentions" hear how much they missed, at most once a day."""
+    from app.services import growth_notifications as gn
+    now = now or _now()
+    if not await on(db, ROUNDUP) or now.hour < 17:
+        return 0
+    n = 0
+    async for mem in db.group_members.find({"state": "member", "notify": "mentions",
+                                            "$or": [{"roundup_at": {"$exists": False}},
+                                                    {"roundup_at": {"$lte": now - timedelta(hours=20)}}]}).limit(2000):
+        since = max(mem.get("last_read") or now, now - timedelta(days=1))
+        new = await db.group_messages.count_documents({"group_id": mem["group_id"], "created_at": {"$gt": since},
+                                                        "sender_id": {"$ne": mem["user_id"]}, "deleted": {"$ne": True}})
+        await db.group_members.update_one({"_id": mem["_id"]}, {"$set": {"roundup_at": now}})
+        if new < 3:
+            continue
+        g = await db.groups.find_one({"_id": mem["group_id"], "state": "active"}, {"name": 1})
+        u = await db.users.find_one({"_id": mem["user_id"]}, {"expo_push_tokens": 1})
+        if not g:
+            continue
+        for t in gn._tokens(u or {}):
+            await gn._send_one(t, f"{new} new messages today", {"type": "group_message", "group_id": str(g["_id"])}, g["name"])
+        n += 1
+    return n
+
+
+class GroupsLoop:
+    def __init__(self):
+        self._task: Optional[asyncio.Task] = None
+
+    async def _run(self):
+        from app.core.database import get_database
+        while True:
+            db = get_database()
+            for job in (event_reminders, weekly_prompts, roundups):
+                try:
+                    await job(db)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    g_.logger.exception("groups loop: %s failed", job.__name__)
+            await asyncio.sleep(300)
+
+    def start(self):
+        self._task = asyncio.create_task(self._run())
+
+    async def stop(self):
+        if self._task:
+            self._task.cancel()
+            self._task = None
+
+
+groups_loop = GroupsLoop()

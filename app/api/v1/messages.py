@@ -1,6 +1,6 @@
 """In-house messaging v1 (app/services/messages.py). Behind the "messages" switch."""
 
-from typing import Literal, Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictStr
@@ -48,7 +48,7 @@ class SettingsIn(BaseModel):
 
 class ReportIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    reason: Literal["spam", "harassment", "hate", "scam", "nudity", "violence", "self_harm", "other"]
+    reason: Literal["spam", "harassment", "hate", "scam", "nudity", "violence", "self_harm", "private_photo", "other"]
 
 
 async def _db():
@@ -109,6 +109,35 @@ async def send_voice(cid: str, response: Response, file: UploadFile = File(...),
     if len(data) > svc.VOICE_MAX_BYTES:
         raise HTTPException(status_code=413, detail="That voice message is too long")
     msg, created = await svc.send_voice(db, me, cid, data, duration_ms, client_id, reply_to)
+    if not created:
+        response.status_code = 200
+    return msg
+
+
+async def _read_files(files) -> list:
+    """2.3.78: up to 10 photos, or one video; never more than the limit is read into memory."""
+    from app.services import chat_media as cm
+    out, total = [], 0
+    for f in files[: cm.MAX_PHOTOS + 1]:
+        ctype = (f.content_type or "").lower()
+        kind = "clip" if ctype.startswith("video/") else "photo"
+        cap = cm.CLIP_MAX_BYTES if kind == "clip" else cm.PHOTO_MAX_BYTES
+        data = await f.read(cap + 1)
+        total += len(data)
+        if len(data) > cap or total > cm.TOTAL_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="That's too much to send at once")
+        out.append((data, kind))
+    return out
+
+
+@router.post("/conversations/{cid}/media", status_code=201, description="Photos or a video in a chat (2.3.78, chat_media)")
+async def send_media(cid: str, response: Response, files: List[UploadFile] = File(...),
+                     caption: Optional[str] = Form(None, max_length=2000), client_id: Optional[str] = Form(None, max_length=64),
+                     reply_to: Optional[str] = Form(None, max_length=40), me: str = Depends(get_current_active_user)):
+    db = await _db_with("messages")
+    from app.services import safe_mod
+    await safe_mod.ensure_can(db, me, "send messages")
+    msg, created = await svc.send_media(db, me, cid, await _read_files(files), caption, client_id, reply_to)
     if not created:
         response.status_code = 200
     return msg
