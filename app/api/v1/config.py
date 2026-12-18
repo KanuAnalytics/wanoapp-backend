@@ -98,7 +98,9 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 "settings_tidy",
                 # Dec 2026, 2.3.78: photos and videos in chats, more group tools, Wano's weekly prompt,
                 # daily round-ups, and the known-abuse picture check (needs PHOTODNA_KEY)
-                "chat_media", "groups_more", "groups_prompt", "groups_roundup", "abuse_hash")
+                "chat_media", "groups_more", "groups_prompt", "groups_roundup", "abuse_hash",
+                # Dec 2026, 2.3.78 (238): groups easier to find and to enjoy
+                "groups_polish")
 
 
 @router.get("/features")

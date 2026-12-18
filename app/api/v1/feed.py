@@ -177,8 +177,15 @@ async def get_feed(
     sorted_by: Optional[str] = None,
     exclude_watched: bool = False,
     include_own: bool = False,
+    group_id: Optional[str] = Query(None, max_length=40),
+    group_start: Optional[str] = Query(None, max_length=40),
 ):
     """Get personalized video feed, videos from a specific user, or saved videos.
+
+    group_id (2.3.78): the Wano videos shared in one group (members only), newest
+    first, so a video opened from a group keeps you among that group's videos.
+    group_start (sent with every page) is the video that was opened: it leads the
+    first page (with video_id) and is left out of the rest.
 
     The New tab: send cursor=start, then the X-Next-Cursor header from each
     response. Without a cursor it pages by skip, as older app builds do."""
@@ -226,7 +233,10 @@ async def get_feed(
         following_ids = set(str(v) for v in user_doc.get("following", []))
 
     # Single unified pipeline that handles all scenarios
-    if saved:
+    if group_id is not None:
+        docs, has_more = await _group_videos(db, current_user, group_id, group_start or video_id, skip, limit)
+        saved = False
+    elif saved:
         if not current_user:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -602,6 +612,47 @@ async def get_feed(
         response.headers["X-Next-Cursor"] = next_cursor
 
     return await _with_replies(videos)
+
+
+async def _group_videos(db, current_user, group_id, video_id, skip: int, limit: int):
+    """2.3.78: the public Wano videos shared in a group, newest first (the tapped
+    one is put first by video_id, like any opened post). Members only."""
+    from app.services import groups as gsvc
+    if not current_user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in to see this group")
+    await gsvc.require(db, current_user)
+    _, g, _ = await gsvc._need(db, group_id, current_user)
+    ids, seen = [], set()
+    tapped = ObjectId(video_id) if video_id and ObjectId.is_valid(video_id) else None
+    async for m in db.group_messages.find({"group_id": g["_id"], "kind": "post", "deleted": {"$ne": True},
+                                           "hidden": {"$ne": True}}, {"post_id": 1}).sort("_id", -1).limit(500):
+        pid = m.get("post_id")
+        if isinstance(pid, ObjectId) and pid not in seen and pid != tapped:
+            seen.add(pid)
+            ids.append(pid)
+    page = ids[skip:skip + limit]
+    has_more = len(ids) > skip + limit
+    if not page:
+        return [], has_more
+    project = {
+        "_id": {"$toString": "$_id"}, "creator_id": {"$toString": "$creator_id"}, "title": 1, "description": 1,
+        "remoteUrl": 1, "remoteUrl_CF": 1, "views_count": 1, "likes_count": 1, "comments_count": 1, "created_at": 1,
+        "thumbnail": "$urls.thumbnail", "media_type": {"$ifNull": ["$media_type", "video"]},
+        "images": {"$ifNull": ["$images", []]}, "sound": 1, "writing": 1, "is_active": 1, "supports_landscape": 1,
+        "user": {"username": "$creator.username", "display_name": "$creator.display_name",
+                 "profile_picture": "$creator.profile_picture", "is_active": "$creator.is_active",
+                 "tier": "$creator.tier"},
+    }
+    pipeline = [
+        {"$match": {"_id": {"$in": page}, "is_active": True, "privacy": "public",
+                    "$or": [{"isReadyToStream": True}, {"isReadyToStream": {"$exists": False}}]}},
+        {"$lookup": {"from": "users", "localField": "creator_id", "foreignField": "_id", "as": "creator"}},
+        {"$unwind": {"path": "$creator", "preserveNullAndEmptyArrays": True}},
+        {"$project": project},
+    ]
+    found = {d["_id"]: d async for d in db.videos.aggregate(pipeline)}
+    docs = [found[str(i)] for i in page if str(i) in found and (found[str(i)].get("user") or {}).get("is_active") is not False]
+    return docs, has_more
 
 
 class NewCountCreator(BaseModel):

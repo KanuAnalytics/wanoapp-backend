@@ -605,3 +605,59 @@ async def test_T3_staff_group_gets_wano_team_videos_and_description(client, db, 
     assert (await client.patch(f"{G}/admin/{theirs}/team", json={"about": "x" * 20}, headers=ha)).status_code == 409
     priv = await make_video(db, creator, privacy="private")
     assert (await client.post(f"{G}/admin/{gid}/post", data={"post_id": str(priv)}, headers=ha)).status_code == 404
+
+
+async def test_T4_videos_opened_from_a_group_stay_in_the_group(client, db, store, fake):
+    from tests.pressure.conftest import make_video
+    await _switch(db, **ON)
+    owner, ho = await make_user(db)
+    gid = await _group(db, owner, name="Katanga stories")
+    creator, _ = await make_user(db)
+    vids = [await make_video(db, creator, privacy="public") for _ in range(4)]
+    priv = await make_video(db, creator, privacy="private")
+    other = await make_video(db, creator, privacy="public")            # never shared in the group
+    for v in vids + [priv]:
+        await db.group_messages.insert_one({"group_id": gid, "sender_id": ObjectId(owner), "kind": "post", "post_id": ObjectId(v),
+                                            "created_at": datetime.utcnow()})
+    await db.group_messages.insert_one({"group_id": gid, "sender_id": ObjectId(owner), "kind": "post", "post_id": ObjectId(vids[0]),
+                                        "created_at": datetime.utcnow(), "deleted": True})
+    r = await client.get(f"/api/v1/feed/?group_id={gid}&group_start={vids[1]}&video_id={vids[1]}&limit=2", headers=ho)
+    assert r.status_code == 200, r.text
+    first = [v["id"] for v in r.json()]
+    assert first[0] == str(vids[1]) and len(first) == 2 and r.headers["X-Has-More"] == "true"
+    r2 = await client.get(f"/api/v1/feed/?group_id={gid}&group_start={vids[1]}&skip=2&limit=2", headers=ho)
+    rest = [v["id"] for v in r2.json()]
+    seen = set(first) | set(rest)
+    assert str(priv) not in seen and str(other) not in seen
+    assert seen <= {str(v) for v in vids} and len(seen) == 4 and r2.headers["X-Has-More"] == "false"
+    # not a member: no
+    _, hx = await make_user(db)
+    assert (await client.get(f"/api/v1/feed/?group_id={gid}", headers=hx)).status_code == 403
+    assert (await client.get(f"/api/v1/feed/?group_id={gid}")).status_code in (401, 403)
+
+
+async def test_T5_shared_video_card_details_and_join_preview(client, db, store, fake):
+    from tests.pressure.conftest import make_video
+    await _switch(db, **ON)
+    owner, ho = await make_user(db)
+    gid = await _group(db, owner, name="Katanga stories")
+    hidden = await _group(db, owner, name="Secret", listed=False)
+    creator, _ = await make_user(db, username="Dan256", display_name="Dan 256")
+    v = await make_video(db, creator, description="Walking   Katanga\\nwith friends", start=0, end=119.4)
+    r = await client.post(f"{G}/{gid}/messages", json={"post_id": v, "text": "Walking Katanga"}, headers=ho)
+    assert r.status_code in (200, 201), r.text
+    await client.post(f"{G}/{hidden}/messages", json={"post_id": v}, headers=ho)
+    page = (await client.get(f"{G}/{gid}/messages", headers=ho)).json()["messages"]
+    p = [m for m in page if m.get("post")][0]["post"]
+    assert p["creator"]["username"] == "Dan256" and p["seconds"] == 119 and p["caption"].startswith("Walking Katanga")
+    # the owner has posted; a new member hasn't (for "Say hi")
+    assert (await client.get(f"{G}/{gid}", headers=ho)).json()["posted"] is True
+    # someone not in the group sees the shared videos (and nothing else) before joining
+    x, hx = await make_user(db)
+    pv = (await client.get(f"{G}/{gid}/preview", headers=hx)).json()
+    assert pv == {"videos": [{"id": v, "thumbnail": None, "seconds": 119, "creator": "Dan256"}]}
+    # an unlisted group they aren't in: nothing
+    assert (await client.get(f"{G}/{hidden}/preview", headers=hx)).status_code == 404
+    # someone who blocked the creator doesn't see their videos
+    await db.users.update_one({"_id": ObjectId(x)}, {"$set": {"blocked_users": [ObjectId(creator)]}})
+    assert (await client.get(f"{G}/{gid}/preview", headers=hx)).json() == {"videos": []}

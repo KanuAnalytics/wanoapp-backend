@@ -459,6 +459,12 @@ async def media(gid: str, before: Optional[str] = Query(None, max_length=40), me
     return await plus.media_page(await _db(me), me, gid, before)
 
 
+@router.get("/{gid}/preview")
+async def preview(gid: str, me: str = Depends(get_current_active_user)):
+    """2.3.78 ("groups_polish"): the Wano videos lately shared in a group, shown before joining."""
+    return await plus.preview(await _db(me), me, gid)
+
+
 @router.get("/{gid}/search")
 async def search(gid: str, q: str = Query("", max_length=60), me: str = Depends(get_current_active_user)):
     return await plus.search(await _db(me), me, gid, q)

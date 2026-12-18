@@ -733,6 +733,42 @@ async def media_page(db, me_id: str, gid: str, before: Optional[str] = None, lim
     return {"items": items, "more": len(rows) == limit, "next_before": str(rows[-1]["_id"]) if rows else None}
 
 
+PREVIEW_MAX = 6
+
+
+async def preview(db, me_id: str, gid: str) -> dict:
+    """2.3.78 ("groups_polish"): before joining, the Wano videos lately shared in a
+    listed group (public posts only, never messages, names of members or photos),
+    so people see what they'd be joining."""
+    me = await g_._adult(db, me_id)
+    g = await g_._group(db, gid)
+    m = await g_._member(db, g, me["_id"])
+    if not g.get("listed", True) and not (m and m.get("state") == "member"):
+        raise HTTPException(status_code=404, detail="Not found")
+    blocked = g_._ids(me.get("blocked_users")) | g_._ids(me.get("blocked_by"))
+    seen, ids = set(), []
+    async for r in db.group_messages.find({"group_id": g["_id"], "kind": "post", "deleted": {"$ne": True},
+                                           "hidden": {"$ne": True}}, {"post_id": 1}).sort("_id", -1).limit(40):
+        p = r.get("post_id")
+        if isinstance(p, ObjectId) and p not in seen:
+            seen.add(p)
+            ids.append(p)
+    posts = await g_._posts_for(db, ids)
+    out = []
+    for p in ids:
+        v = posts.get(p)
+        if not v:
+            continue
+        c = (await db.videos.find_one({"_id": p}, {"creator_id": 1}) or {}).get("creator_id")
+        if c in blocked:
+            continue
+        out.append({"id": v["id"], "thumbnail": v["thumbnail"], "seconds": v.get("seconds"),
+                    "creator": (v.get("creator") or {}).get("username")})
+        if len(out) >= PREVIEW_MAX:
+            break
+    return {"videos": out}
+
+
 async def search(db, me_id: str, gid: str, q: str) -> dict:
     await _more(db)
     me, g, m = await g_._need(db, gid, me_id)

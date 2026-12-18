@@ -335,6 +335,8 @@ async def get(db, me_id: str, gid: str) -> dict:
     out = _group_out(g, m)
     if out["role"] in ("owner", "admin"):
         out["invite_link"] = _link(g)
+    if m and m.get("state") == "member":   # 2.3.78 (238): "Say hi" only for someone who hasn't posted here
+        out["posted"] = await db.group_messages.find_one({"group_id": g["_id"], "sender_id": me["_id"]}, {"_id": 1}) is not None
     return out
 
 
@@ -736,13 +738,27 @@ def _msg_out(m: dict, me: ObjectId, people: dict, posts: dict, replies: Optional
             "at": m["created_at"].isoformat() + "Z"}
 
 
+async def _post_extra(db, v: dict) -> dict:
+    """2.3.78 ("groups_polish"): who made a shared post and how long it is, for the
+    bigger card in the chat. Older apps ignore these."""
+    c = await db.users.find_one({"_id": v.get("creator_id")}, {"username": 1, "display_name": 1, "profile_picture": 1})
+    try:
+        secs = float(v.get("end") or 0) - float(v.get("start") or 0)
+    except (TypeError, ValueError):
+        secs = 0
+    return {"creator": {"username": (c or {}).get("username"), "display_name": (c or {}).get("display_name"),
+                        "profile_picture": (c or {}).get("profile_picture")} if c else None,
+            "seconds": int(round(secs)) if 0 < secs < 24 * 3600 else None,
+            "caption": " ".join(str(v.get("description") or "").split())[:140] or None}
+
+
 async def _posts_for(db, ids) -> dict:
     out = {}
     for pid in {i for i in ids if isinstance(i, ObjectId)}:
         v = await _public_post(db, pid)
         if v:
             out[pid] = {"id": str(v["_id"]), "thumbnail": (v.get("urls") or {}).get("thumbnail"),
-                        "title": v.get("title") or v.get("description") or ""}
+                        "title": v.get("title") or v.get("description") or "", **await _post_extra(db, v)}
     return out
 
 
@@ -1127,6 +1143,7 @@ async def ensure_indexes(db):
         await db.group_members.create_index([("user_id", 1), ("state", 1)])
         await db.group_members.create_index([("group_id", 1), ("state", 1), ("joined_at", 1)])
         await db.group_messages.create_index([("group_id", 1), ("_id", -1)])
+        await db.group_messages.create_index([("group_id", 1), ("sender_id", 1)])
         await db.group_messages.create_index([("group_id", 1), ("kind", 1), ("created_at", -1)])
         await db.group_messages.create_index([("post_id", 1), ("kind", 1), ("created_at", -1)])
         await db.group_reports.create_index([("open", 1), ("at", -1)])
