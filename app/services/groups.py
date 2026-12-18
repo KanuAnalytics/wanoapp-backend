@@ -106,6 +106,9 @@ async def _adult(db, uid) -> dict:
     u = await db.users.find_one({"_id": _oid(uid)})
     if not show_me.adult(u):
         raise HTTPException(status_code=403, detail=show_me.not_adult_text(u, "Groups"))
+    if u.get("groups_paused"):  # "may be under 18" reports (groups_plus), until Wano's team looks
+        from app.services import groups_plus
+        raise HTTPException(status_code=403, detail=groups_plus.PAUSED_TEXT)
     return u
 
 
@@ -161,7 +164,16 @@ def _group_out(g: dict, me_member: Optional[dict] = None) -> dict:
             "pending": (me_member or {}).get("state") == "pending",
             "muted": (me_member or {}).get("notify", "all"), "full": int(g.get("members_count") or 0) >= MAX_MEMBERS,
             # 2.3.76: the group's own picture (admins set it; Wano's nudity check looks at it like a profile picture)
-            "photo": g.get("photo") if isinstance(g.get("photo"), str) else None}
+            "photo": g.get("photo") if isinstance(g.get("photo"), str) else None,
+            # 2.3.77 (groups_plus): slow mode, the group's rules for the Hello card
+            "slow_seconds": int(g.get("slow_seconds") or 0), "rules": _rules(g),
+            "hello_needed": (me_member or {}).get("state") == "member" and (me_member or {}).get("role") == "member"
+                            and not (me_member or {}).get("hello_ok")}
+
+
+def _rules(g: dict) -> List[str]:
+    from app.services import groups_plus
+    return groups_plus.rules_of(g)
 
 
 async def _group(db, gid) -> dict:
@@ -248,6 +260,15 @@ async def update(db, me_id: str, gid: str, **changes) -> dict:
         s["join_mode"] = changes["join_mode"]
     if changes.get("new_invite"):
         s["invite_code"], s["invite_on"] = _code(), True
+    from app.services import groups_plus
+    if changes.get("slow_seconds") is not None:
+        if changes["slow_seconds"] not in groups_plus.SLOW_CHOICES:
+            raise HTTPException(status_code=422, detail="Slow mode is off, 30 seconds, 5 minutes or 1 hour")
+        s["slow_seconds"] = int(changes["slow_seconds"])
+    if changes.get("rules") is not None:
+        s["rules"] = groups_plus.clean_rules(changes["rules"])
+        if comment_guard.has_blocked_word(" ".join(s["rules"]), await _words(db)):
+            raise HTTPException(status_code=422, detail="That rule breaks Wano's rules")
     unset = {}
     photo = changes.get("photo")
     if photo is not None:
@@ -342,7 +363,7 @@ async def join(db, me_id: str, *, gid: Optional[str] = None, code: Optional[str]
                                           {"$set": {"group_id": g["_id"], "user_id": me["_id"], "role": "member",
                                                     "state": "pending", "asked_at": now}}, upsert=True)
     else:
-        if not await _add(db, g, me["_id"], now):
+        if not await _add(db, g, me["_id"], now, await _notify0(db)):
             raise HTTPException(status_code=409, detail=f"This group is full ({MAX_MEMBERS} people)")
         from app.services import adoption
         await adoption.used(db, me["_id"], "groups")
@@ -350,7 +371,7 @@ async def join(db, me_id: str, *, gid: Optional[str] = None, code: Optional[str]
     return _group_out(g, await _member(db, g, me["_id"]))
 
 
-async def _add(db, g: dict, uid: ObjectId, now: datetime) -> bool:
+async def _add(db, g: dict, uid: ObjectId, now: datetime, notify: str = "all") -> bool:
     """Take a seat atomically, then write the membership."""
     r = await db.groups.update_one({"_id": g["_id"], "members_count": {"$lt": MAX_MEMBERS}},
                                    {"$inc": {"members_count": 1}})
@@ -358,9 +379,14 @@ async def _add(db, g: dict, uid: ObjectId, now: datetime) -> bool:
         return False
     await db.group_members.update_one({"_id": f"{g['_id']}:{uid}"},
                                       {"$set": {"group_id": g["_id"], "user_id": uid, "role": "member",
-                                                "state": "member", "joined_at": now, "notify": "all",
+                                                "state": "member", "joined_at": now, "notify": notify,
                                                 "last_read": now}}, upsert=True)
     return True
+
+
+async def _notify0(db) -> str:
+    from app.services import groups_plus
+    return await groups_plus.default_notify(db)
 
 
 async def leave(db, me_id: str, gid: str) -> dict:
@@ -368,14 +394,20 @@ async def leave(db, me_id: str, gid: str) -> dict:
     await db.group_members.delete_one({"_id": m["_id"]})
     await db.groups.update_one({"_id": g["_id"]}, {"$inc": {"members_count": -1}})
     if m["role"] == "owner":
-        nxt = await db.group_members.find({"group_id": g["_id"], "state": "member"}) \
-            .sort([("role", 1), ("joined_at", 1)]).limit(1).to_list(1)
-        if nxt:
-            await db.group_members.update_one({"_id": nxt[0]["_id"]}, {"$set": {"role": "owner"}})
-            await db.groups.update_one({"_id": g["_id"]}, {"$set": {"owner_id": nxt[0]["user_id"]}})
-        else:
-            await db.groups.update_one({"_id": g["_id"]}, {"$set": {"state": "empty"}})
+        await _hand_over(db, g["_id"])
     return {"left": True}
+
+
+async def _hand_over(db, gid: ObjectId) -> None:
+    """The owner left: the longest-serving admin takes over, else the longest
+    member; nobody left and the group closes."""
+    nxt = await db.group_members.find({"group_id": gid, "state": "member"}) \
+        .sort([("role", 1), ("joined_at", 1)]).limit(1).to_list(1)
+    if nxt:
+        await db.group_members.update_one({"_id": nxt[0]["_id"]}, {"$set": {"role": "owner"}})
+        await db.groups.update_one({"_id": gid}, {"$set": {"owner_id": nxt[0]["user_id"]}})
+    else:
+        await db.groups.update_one({"_id": gid}, {"$set": {"state": "empty"}})
 
 
 async def manage(db, me_id: str, gid: str, uid: str, action: str) -> dict:
@@ -394,7 +426,7 @@ async def manage(db, me_id: str, gid: str, uid: str, action: str) -> dict:
         if isinstance(asked, datetime) and asked < now - timedelta(days=PENDING_DAYS):
             await db.group_members.delete_one({"_id": target["_id"], "state": "pending"})
             raise HTTPException(status_code=410, detail="This request expired. They can ask again.")
-        if not await _add(db, g, target["user_id"], now):
+        if not await _add(db, g, target["user_id"], now, await _notify0(db)):
             raise HTTPException(status_code=409, detail="The group is full")
     elif action == "decline":
         await db.group_members.delete_one({"_id": target["_id"], "state": "pending"})
@@ -471,7 +503,7 @@ async def add_member(db, me_id: str, gid: str, uid: str) -> dict:
         return {"ok": True, "already": True}
     if not await _take(db, f"add:{me['_id']}", ADDS_PER_DAY, 86400):
         raise HTTPException(status_code=429, detail=f"You can add {ADDS_PER_DAY} people a day")
-    if not await _add(db, g, target["_id"], _now()):
+    if not await _add(db, g, target["_id"], _now(), await _notify0(db)):
         raise HTTPException(status_code=409, detail=f"This group is full ({MAX_MEMBERS} people)")
     await db.group_members.update_one({"_id": f"{g['_id']}:{target['_id']}"}, {"$set": {"added_by": me["_id"]}})
     return {"ok": True}
@@ -500,6 +532,8 @@ def _snip(msg: dict) -> str:
         return "\U0001F3A4 Voice note"
     if msg.get("kind") == "post":
         return "Shared a Wano post"
+    if msg.get("kind") == "poll":
+        return "\U0001F4CA " + ((msg.get("poll") or {}).get("question") or "Poll")[:70]
     return (msg.get("text") or "")[:80]
 
 
@@ -579,7 +613,12 @@ async def near(db, me_id: str) -> dict:
             rows.append(g)
             seen.add(g["_id"])
     country = str(((me.get("localization") or {}).get("country") or (center or {}).get("country") or "")).upper()
-    names = [n for n in [STARTER_BY_COUNTRY.get(country), *STARTERS_FOR_EVERYONE] if n]
+    from app.services import groups_plus
+    mine_ = (await groups_plus.serving(db)).get(country)  # Admin > Countries decides; built-in names before that
+    if mine_ and mine_.get("listed", True) is not False and mine_["_id"] not in seen:
+        rows.append(mine_)
+        seen.add(mine_["_id"])
+    names = [n for n in STARTERS_FOR_EVERYONE if n]
     starters = {g["name_lower"]: g async for g in db.groups.find(
         {"state": "active", "starter": True, "listed": {"$ne": False}, "name_lower": {"$in": [n.lower() for n in names]}})}
     for n in names:
@@ -637,13 +676,26 @@ async def _public_post(db, pid) -> Optional[dict]:
 
 
 # ------------------------------------------------------------------ messages
-def _msg_out(m: dict, me: ObjectId, people: dict, posts: dict) -> dict:
+def _msg_out(m: dict, me: ObjectId, people: dict, posts: dict, replies: Optional[dict] = None) -> dict:
+    from app.services import groups_plus as gp
     u = people.get(m["sender_id"], {})
     hidden = m.get("deleted") or m.get("hidden")
-    return {"id": str(m["_id"]), "kind": m.get("kind", "text"), "mine": m["sender_id"] == me,
+    extra = {}
+    if not hidden:  # 2.3.77 ("groups_live"): reactions, replies, polls
+        if m.get("reactions"):
+            extra["reactions"] = gp.reactions_out(m["reactions"], me)
+        if m.get("kind") == "poll":
+            extra["poll"] = gp.poll_out(m.get("poll"), me)
+        if isinstance(m.get("reply_to"), ObjectId):
+            extra["reply"] = (replies or {}).get(m["reply_to"]) or {"id": str(m["reply_to"]), "text": None,
+                                                                     "deleted": True}
+    return {**extra, "id": str(m["_id"]), "kind": m.get("kind", "text"), "mine": m["sender_id"] == me,
             "sender": {"id": str(m["sender_id"]), "username": u.get("username"), "display_name": u.get("display_name"),
                        "role": m.get("role")},
-            "text": None if hidden else m.get("text"), "deleted": bool(hidden),
+            # a poll reads as text on apps before 2.3.77
+            "text": None if hidden else (m.get("text") if m.get("kind") != "poll"
+                                         else _snip(m) + " (update Wano to vote)"),
+            "deleted": bool(hidden),
             "voice": None if hidden else m.get("voice"),
             "post": None if hidden else posts.get(m.get("post_id")),
             "scam": None if hidden or m["sender_id"] == me else m.get("scam"),
@@ -660,7 +712,8 @@ async def _posts_for(db, ids) -> dict:
     return out
 
 
-async def send(db, me_id: str, gid: str, *, text=None, post_id=None, client_id=None, voice=None) -> dict:
+async def send(db, me_id: str, gid: str, *, text=None, post_id=None, client_id=None, voice=None,
+               reply_to=None, poll=None) -> dict:
     from app.services import comment_guard, nudity_check, safe_mod
     await safe_mod.ensure_can(db, me_id, "send messages")
     me, g, m = await _need(db, gid, me_id)
@@ -674,11 +727,25 @@ async def send(db, me_id: str, gid: str, *, text=None, post_id=None, client_id=N
         prev = await db.group_messages.find_one({"group_id": g["_id"], "sender_id": me["_id"], "client_id": client_id})
         if prev:
             return await _one(db, prev, me["_id"])
+    from app.services import groups_plus as gp
+    await gp.before_send(db, g, me, m, now)
+    if (reply_to or poll) and not await gp.on(db, gp.LIVE):
+        raise HTTPException(status_code=404, detail="Not found")
     if not await _take(db, f"send:{me['_id']}", SEND_PER_MINUTE, 60):
         raise HTTPException(status_code=429, detail="Slow down a little")
     doc = {"group_id": g["_id"], "sender_id": me["_id"], "created_at": now, "role": m["role"],
            "client_id": client_id if isinstance(client_id, str) else None, "reports": []}
-    if voice is not None:
+    if reply_to:
+        orig = await db.group_messages.find_one({"_id": _oid(reply_to, "Message not found"), "group_id": g["_id"],
+                                                 "deleted": {"$ne": True}}, {"sender_id": 1})
+        if not orig:
+            raise HTTPException(status_code=404, detail="Message not found")
+        doc.update({"reply_to": orig["_id"], "reply_to_sender": orig["sender_id"]})
+    if poll is not None:
+        if voice is not None or post_id:
+            raise HTTPException(status_code=422, detail="A poll is its own message")
+        doc.update({"kind": "poll", "poll": gp.clean_poll(poll)})
+    elif voice is not None:
         doc.update({"kind": "voice", "voice": voice})
     elif post_id:
         v = await _public_post(db, _oid(post_id, "Post not found"))
@@ -706,8 +773,9 @@ async def send(db, me_id: str, gid: str, *, text=None, post_id=None, client_id=N
     res = await db.group_messages.insert_one(doc)
     doc["_id"] = res.inserted_id
     if doc.get("scam"):
-        await _strike(db, g, me, m, now)
-    await db.group_members.update_one({"_id": m["_id"]}, {"$set": {"last_read": now}})
+        if not await gp.strike_everywhere(db, g, me, now):
+            await _strike(db, g, me, m, now)
+    await db.group_members.update_one({"_id": m["_id"]}, {"$set": {"last_read": now, "last_sent": now}})
     _push_later(db, g, me, doc)
     return await _one(db, doc, me["_id"])
 
@@ -723,7 +791,25 @@ async def _strike(db, g: dict, me: dict, m: dict, now: datetime):
 
 async def _one(db, m: dict, me: ObjectId) -> dict:
     people = {u["_id"]: u async for u in db.users.find({"_id": m["sender_id"]}, {"username": 1, "display_name": 1})}
-    return _msg_out(m, me, people, await _posts_for(db, [m.get("post_id")]))
+    return _msg_out(m, me, people, await _posts_for(db, [m.get("post_id")]), await _replies_for(db, [m]))
+
+
+async def _replies_for(db, rows: List[dict]) -> dict:
+    """The message each reply answers: who and a short snippet (never a hidden one's words)."""
+    ids = list({r["reply_to"] for r in rows if isinstance(r.get("reply_to"), ObjectId)})
+    if not ids:
+        return {}
+    orig = await db.group_messages.find({"_id": {"$in": ids}}).to_list(len(ids))
+    people = {u["_id"]: u async for u in db.users.find({"_id": {"$in": [o["sender_id"] for o in orig]}},
+                                                       {"username": 1, "display_name": 1})}
+    out = {}
+    for o in orig:
+        gone = bool(o.get("deleted") or o.get("hidden"))
+        p = people.get(o["sender_id"], {})
+        out[o["_id"]] = {"id": str(o["_id"]), "deleted": gone, "text": None if gone else _snip(o),
+                         "sender": {"id": str(o["sender_id"]), "username": p.get("username"),
+                                    "display_name": p.get("display_name")}}
+    return out
 
 
 async def page(db, me_id: str, gid: str, before: Optional[str] = None, limit: int = 40) -> dict:
@@ -737,8 +823,13 @@ async def page(db, me_id: str, gid: str, before: Optional[str] = None, limit: in
     people = {u["_id"]: u async for u in db.users.find({"_id": {"$in": list({r["sender_id"] for r in rows})}},
                                                        {"username": 1, "display_name": 1})}
     posts = await _posts_for(db, [r.get("post_id") for r in rows])
+    replies = await _replies_for(db, rows)
     await db.group_members.update_one({"_id": m["_id"]}, {"$set": {"last_read": _now()}})
-    return {"messages": [_msg_out(r, me["_id"], people, posts) for r in reversed(rows)], "more": len(rows) == limit}
+    out = {"messages": [_msg_out(r, me["_id"], people, posts, replies) for r in reversed(rows)], "more": len(rows) == limit}
+    if not before:
+        from app.services import groups_plus
+        out["pinned"] = await groups_plus.pinned(db, g, me["_id"])
+    return out
 
 
 async def delete_message(db, me_id: str, gid: str, mid: str) -> dict:
@@ -756,9 +847,18 @@ async def delete_message(db, me_id: str, gid: str, mid: str) -> dict:
     return {"deleted": True}
 
 
-async def report(db, me_id: str, gid: str, mid: Optional[str], reason: str) -> dict:
+async def report(db, me_id: str, gid: str, mid: Optional[str], reason: str, uid: Optional[str] = None) -> dict:
     me = await _adult(db, me_id)
     g = await _group(db, gid)
+    if reason == "under_18":
+        from app.services import groups_plus
+        mm = await _member(db, g, me["_id"])
+        if not mm or mm.get("state") != "member":
+            raise HTTPException(status_code=403, detail="Join the group first")
+        if not uid:
+            raise HTTPException(status_code=422, detail="Who may be under 18?")
+        await groups_plus.report_person(db, me, g, uid, mm.get("role"))
+        return {"reported": True}
     doc = {"group_id": g["_id"], "user_id": me["_id"], "reason": reason, "at": _now(), "open": True}
     if mid:
         msg = await db.group_messages.find_one({"_id": _oid(mid), "group_id": g["_id"]})
@@ -808,7 +908,8 @@ async def _push(db, g: dict, sender: dict, msg: dict):
             u = await db.users.find_one({"_id": r["user_id"]}, {"username": 1, "expo_push_tokens": 1, "blocked_users": 1})
             if not u or sender["_id"] in _ids(u.get("blocked_users")):
                 continue
-            if r.get("notify") == "mentions" and u.get("username") not in mentioned:
+            if r.get("notify") == "mentions" and u.get("username") not in mentioned \
+                    and msg.get("reply_to_sender") != r["user_id"]:  # "Mentions and replies"
                 continue
             ok = await db.group_members.update_one(
                 {"_id": r["_id"], "$or": [{"last_push": {"$exists": False}},
@@ -857,7 +958,9 @@ async def admin_view(db) -> dict:
             "reports": [{"id": str(r["_id"]), "group": gs.get(r["group_id"], {}).get("name"), "group_id": str(r["group_id"]),
                          "reason": r.get("reason"), "auto": bool(r.get("auto")),
                          "text": (msgs.get(r.get("message_id")) or {}).get("text"),
-                         "at": r["at"].isoformat() + "Z"} for r in reports]}
+                         "about_user": str(r.get("target_id") or r.get("sender_id") or "") or None,
+                         "at": r["at"].isoformat() + "Z"} for r in reports],
+            "oldest_open_hours": round((_now() - reports[-1]["at"]).total_seconds() / 3600, 1) if reports else 0}
 
 
 async def admin_action(db, gid: str, action: str) -> dict:
@@ -908,7 +1011,8 @@ async def starters(db, admin_id: str) -> dict:
         g = {"name": name, "about": about, "topic": topic, "place_id": None, "join_mode": "open", "listed": True,
              "owner_id": owner["_id"], "members_count": 1, "created_at": now, "state": "active", "verified": True,
              "invite_code": _code(), "invite_on": True, "admins_only_post": False, "links_off": False,
-             "name_lower": name.lower(), "starter": True, "made_by": _oid(admin_id)}
+             "name_lower": name.lower(), "starter": True, "made_by": _oid(admin_id),
+             "countries": [c for c, n in STARTER_BY_COUNTRY.items() if n == name]}
         g["_id"] = (await db.groups.insert_one(g)).inserted_id
         await db.group_members.insert_one({"_id": f"{g['_id']}:{owner['_id']}", "group_id": g["_id"],
                                            "user_id": owner["_id"], "role": "owner", "state": "member",

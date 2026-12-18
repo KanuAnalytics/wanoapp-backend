@@ -1,7 +1,7 @@
 """Community groups (app/services/groups.py). Behind "groups", OFF until the
 lawyer's review; while off every route is 404 (Admin works)."""
 
-from typing import Literal, Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 from app.api.deps import get_current_active_user, require_admin
 from app.core.database import get_database
 from app.services import groups as svc
+from app.services import groups_plus as plus
 
 router = APIRouter()
 
@@ -36,6 +37,9 @@ class UpdateIn(BaseModel):
     link_direct: Optional[StrictBool] = None
     # 2.3.76: a picture uploaded from the app (Wano's own storage only); "" removes it
     photo: Optional[StrictStr] = Field(None, max_length=2048, description="Group photo (2.3.76): a Wano upload URL, or \"\" to remove")
+    # 2.3.77 (groups_plus)
+    slow_seconds: Optional[Literal[0, 30, 300, 3600]] = Field(None, description="Slow mode (2.3.77): seconds between a member's messages")
+    rules: Optional[List[StrictStr]] = Field(None, max_length=3, description="Hello card rules (2.3.77), up to 3")
 
 
 class JoinIn(BaseModel):
@@ -43,11 +47,20 @@ class JoinIn(BaseModel):
     code: Optional[StrictStr] = Field(None, max_length=20)
 
 
+class PollIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question: StrictStr = Field(max_length=400)
+    options: List[StrictStr] = Field(min_length=2, max_length=4)
+    days: Literal[1, 7] = 1
+
+
 class SendIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: Optional[StrictStr] = Field(None, max_length=4000)
     post_id: Optional[StrictStr] = Field(None, max_length=40)
     client_id: Optional[StrictStr] = Field(None, max_length=64)
+    reply_to: Optional[StrictStr] = Field(None, max_length=40)
+    poll: Optional[PollIn] = None
 
 
 class ManageIn(BaseModel):
@@ -58,7 +71,8 @@ class ManageIn(BaseModel):
 class ReportIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message_id: Optional[StrictStr] = Field(None, max_length=40)
-    reason: Literal["scam", "spam", "harassment", "hate", "nudity", "violence", "child_safety", "other"]
+    user_id: Optional[StrictStr] = Field(None, max_length=40)
+    reason: Literal["scam", "spam", "harassment", "hate", "nudity", "violence", "child_safety", "under_18", "other"]
 
 
 class NotifyIn(BaseModel):
@@ -148,9 +162,65 @@ async def admin_starters(admin: str = Depends(require_admin)):
     return out
 
 
+class AnswerIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    outcome: Literal["removed", "kept"]
+    note: Optional[StrictStr] = Field(None, max_length=300)
+
+
+class CountryIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    cc: StrictStr = Field(min_length=2, max_length=2)
+    also: List[StrictStr] = Field(default_factory=list, max_length=20)
+    name: StrictStr = Field(max_length=120)
+    about: StrictStr = Field(max_length=1000)
+    welcome: StrictStr = Field(max_length=4000)
+    photo: Optional[StrictStr] = Field(None, max_length=2048)
+
+
+class ServesIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    countries: List[StrictStr] = Field(max_length=30)
+
+
+@router.post("/admin/reports/{rid}")
+async def admin_answer(rid: str, body: AnswerIn, admin: str = Depends(require_admin)):
+    """Answer a group report: the reporter sees "We removed it" or "We looked and kept it"."""
+    return await plus.answer(get_database(), admin, rid, body.outcome, body.note)
+
+
+@router.get("/admin/countries")
+async def admin_countries(minimum: int = Query(plus.COUNTRY_MIN, ge=1, le=100000), _: str = Depends(require_admin)):
+    """Country groups (Dec 2026): countries with Wano accounts, which group serves each, and the language templates."""
+    return await plus.countries(get_database(), minimum)
+
+
+@router.post("/admin/countries", status_code=201)
+async def admin_make_country(body: CountryIn, admin: str = Depends(require_admin)):
+    """Make a country's Wano group from Admin, no build needed: run by @WanoTeam, verified, welcome pinned."""
+    from app.services import admin_log
+    db = get_database()
+    out = await plus.make_country(db, admin, cc=body.cc, name=body.name, about=body.about, welcome=body.welcome,
+                                  photo=body.photo, extra=body.also)
+    await admin_log.record(db, admin, "group_country", {"name": out["name"], "countries": out["countries"]})
+    return out
+
+
+@router.put("/admin/countries/{gid}")
+async def admin_serves(gid: str, body: ServesIn, _: str = Depends(require_admin)):
+    """Which countries one of Wano's groups serves (who sees it under Near you)."""
+    return await plus.set_countries(get_database(), gid, body.countries)
+
+
 @router.post("/admin/{gid}")
 async def admin_action(gid: str, body: AdminIn, _: str = Depends(require_admin)):
     return await svc.admin_action(get_database(), gid, body.action)
+
+
+@router.get("/reports/mine")
+async def my_reports(me: str = Depends(get_current_active_user)):
+    """2.3.77: my group reports and Wano's answer to each."""
+    return await plus.mine(await _db(me), me)
 
 
 @router.get("/near")
@@ -203,7 +273,8 @@ async def page(gid: str, before: Optional[str] = Query(None, max_length=40), lim
 
 @router.post("/{gid}/messages", status_code=201)
 async def send(gid: str, body: SendIn, me: str = Depends(get_current_active_user)):
-    return await svc.send(await _db(me), me, gid, text=body.text, post_id=body.post_id, client_id=body.client_id)
+    return await svc.send(await _db(me), me, gid, text=body.text, post_id=body.post_id, client_id=body.client_id,
+                          reply_to=body.reply_to, poll=body.poll.model_dump() if body.poll else None)
 
 
 @router.post("/{gid}/voice", status_code=201)
@@ -222,7 +293,59 @@ async def delete_message(gid: str, mid: str, me: str = Depends(get_current_activ
 
 @router.post("/{gid}/report")
 async def report(gid: str, body: ReportIn, me: str = Depends(get_current_active_user)):
-    return await svc.report(await _db(me), me, gid, body.message_id, body.reason)
+    return await svc.report(await _db(me), me, gid, body.message_id, body.reason, body.user_id)
+
+
+class ReactIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    emoji: Optional[StrictStr] = Field(None, max_length=16)
+
+
+class VoteIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    option: Optional[int] = Field(None, ge=0, le=3)
+
+
+class PinIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message_id: Optional[StrictStr] = Field(None, max_length=40)
+
+
+class ApproveAllIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    only_following: StrictBool = False
+
+
+@router.post("/{gid}/hello")
+async def hello(gid: str, me: str = Depends(get_current_active_user)):
+    """2.3.77: the new member read the group's Hello card."""
+    return await plus.hello(await _db(me), me, gid)
+
+
+@router.post("/{gid}/approve-all")
+async def approve_all(gid: str, body: ApproveAllIn, me: str = Depends(get_current_active_user)):
+    return await plus.approve_all(await _db(me), me, gid, body.only_following)
+
+
+@router.put("/{gid}/messages/{mid}/react")
+async def react(gid: str, mid: str, body: ReactIn, me: str = Depends(get_current_active_user)):
+    return await plus.react(await _db(me), me, gid, mid, body.emoji)
+
+
+@router.put("/{gid}/messages/{mid}/vote")
+async def vote(gid: str, mid: str, body: VoteIn, me: str = Depends(get_current_active_user)):
+    return await plus.vote(await _db(me), me, gid, mid, body.option)
+
+
+@router.put("/{gid}/pin")
+async def pin(gid: str, body: PinIn, me: str = Depends(get_current_active_user)):
+    return await plus.pin(await _db(me), me, gid, body.message_id)
+
+
+@router.get("/{gid}/today")
+async def today(gid: str, me: str = Depends(get_current_active_user)):
+    """2.3.77: what's new since I last looked, and the 3 posts people liked most."""
+    return await plus.today(await _db(me), me, gid)
 
 
 @router.put("/{gid}/notify")

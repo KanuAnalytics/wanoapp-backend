@@ -226,6 +226,9 @@ const FEATURES = {
   recombee_detail: ["Opened-post signal (Recombee)", "Each post someone watches in the feed is also sent to Recombee as \"opened this post\", with the For You recommendation it came from, as Recombee asks. Better personal picks and a true success rate on the Recombee dashboard. Works for every app version. Staff never count."],
   recombee_eu: ["For You from Europe (Recombee)", "For You asks the new EU Recombee database (about 4x faster from our server) instead of the US one. Every write still goes to both, so turning it off goes straight back with nothing lost. If the EU database can't answer, the US one does. Check: GET /api/v1/recombee/health (answering: eu-west). Works for every app version."],
   groups_staff: ["Groups: staff preview", "While Groups is off, Wano's staff accounts (admins and moderators) can use groups in the live app to try them; everyone else still sees nothing. Needs app 2.3.76 (older apps only show groups when Groups itself is on)."],
+  groups_safety: ["Groups: safety after the pressure tests", "Server now, app 2.3.77 shows the new parts. Scam strikes count across every group (3 in a day mutes the sender in all their groups); a new member's first day is 5 messages an hour; slow mode; a Hello card with each group's rules; new members start on Mentions and replies; bulk approve; every report gets an answer the reporter sees; 2 people's \"may be under 18\" reports pause the account from groups until staff look. Off: as before."],
+  settings_tidy: ["Tidy Settings (app 2.3.76 build 235+)", "Moves Find friends, Wano points, Top creators, Challenges, Trending sounds, Your city, Requests to film and Show me out of Settings to where people look for them: Profile (Find friends button, points chip), Explore (Top creators, Challenges, Sounds, Your city) and the Inbox (Requests to film, Show me). Settings keeps only settings. Off: everything stays in Settings as before."],
+  groups_live: ["Groups: reactions, replies, polls, pins", "App 2.3.77: react with one of six emoji, reply to a message, polls (2-4 answers, 1 or 7 days), one pinned message per group, and Today in this group (what's new since you last looked). Off: those calls return 404 and older apps never see them."],
   groups_v2: ["Groups: new look", "App 2.3.76: groups and chats together in one Inbox, a + New sheet (message, start a group from an idea, find one near you), groups near you with recent videos, 'Ask to join' wording, and under a video its creator shared in a listed group, 'Shared in a group · Ask to join'. Only shows where Groups is available (Groups on, or staff with the preview). Off: 2.3.75's screens."],
   follow_nudge: ["Follow button in videos", "App 2.3.76: after someone watches 2 posts from the same creator in For You, a small 'You keep watching @name · Follow' button. Signed-in only, never for creators who aren't known adults (birthday known, 18+), never twice for the same creator, at most 3 a day."],
   why_labels: ["Why you're seeing this", "App 2.3.76: a small line on For You posts saying why it's there, only what Wano knows for sure: From someone you follow, Popular in (your country), Popular near you, New on Wano, Suggested for you, Boosted post. Nothing on a post someone opened from a link."],
@@ -1880,18 +1883,30 @@ const RENDER = {
   },
 
   async groups(main) {
-    const [r, v] = await Promise.all([api("GET", "/groups/admin/list"), api("GET", "/groups/admin")]);
-    const make = el("button", { class: "btn", text: "Make Wano's 12 starter groups", onclick: async (e) => {
-      if (!confirm("Make the 12 starter groups (country, diaspora and interest), run by @WanoTeam? Nobody sees them until the Groups switch is on.")) return;
+    const [r, v, c] = await Promise.all([api("GET", "/groups/admin/list"), api("GET", "/groups/admin"),
+      api("GET", "/groups/admin/countries").catch(() => null)]);
+    const make = el("button", { class: "btn secondary", text: "Make any missing built-in starter groups", onclick: async (e) => {
+      if (!confirm("Make any missing built-in starter groups (country, diaspora and interest), run by @WanoTeam? Nobody sees them until the Groups switch is on.")) return;
       const out = await act(e.target, () => api("POST", "/groups/admin/starters"));
       if (out) { toast(`Made ${out.made.length}, ${out.already.length} already there`); RENDER.groups(main); }
     } });
     const actBtn = (g, action, label) => el("button", { class: "btn small secondary", text: label, onclick: async (e) => {
       if (await act(e.target, () => api("POST", "/groups/admin/" + g.id, { action }), "Done")) RENDER.groups(main);
     } });
+    const answer = (x, outcome, label) => el("button", { class: "btn small " + (outcome === "removed" ? "danger" : "secondary"), text: label,
+      onclick: async (e) => {
+        const note = outcome === "kept" ? (window.prompt("Anything to add for the person who reported it? (optional)") || "") : "";
+        if (await act(e.target, () => api("POST", "/groups/admin/reports/" + x.id, { outcome, note: note || null }), "Answered")) RENDER.groups(main);
+      } });
+    const REASON = { under_18: "May be under 18", scam_shield: "Scam shield (one group)", scam_shield_all: "Scam shield (all groups)" };
     main.replaceChildren(...head("Groups", "Community groups. Keep the Groups switch OFF until the lawyer has reviewed them; staff can prepare groups meanwhile."),
-      el("div", { class: "card" }, el("h3", { text: "Wano's starter groups" }),
-        el("p", { class: "small muted", text: "So the first group anyone opens already has people and videos: country groups, diaspora groups and interest groups, run by @WanoTeam, verified and listed. Safe to press again: it only adds ones that are missing." }), make),
+      c ? countriesCard(main, c) : null,
+      el("div", { class: "card" }, el("h3", { text: `Reports (${num(v.reports.length)})` + (v.oldest_open_hours ? ` · oldest ${v.oldest_open_hours} h` : "") }),
+        el("p", { class: "small muted", text: "Every report gets an answer the reporter can read in the app (with Groups safety on, they also get a notification). Removed hides the message for everyone; Kept shows it again if reports had hidden it. For \"May be under 18\", Kept lets the person back into groups; if they really are under 18, change their birthday in Users." }),
+        v.reports.length ? el("table", {}, el("tbody", {}, ...v.reports.map((x) => el("tr", {}, el("td", { text: x.group || "–" }),
+          el("td", { text: REASON[x.reason] || ((x.auto ? "Scam shield: " : "") + (x.reason || "")) }), el("td", { class: "small muted", text: x.text || (x.about_user ? "Account " + x.about_user : "") }),
+          el("td", { style: "text-align: right; white-space: nowrap;" }, answer(x, "removed", x.reason === "under_18" ? "Keep paused" : "Remove it"), answer(x, "kept", x.reason === "under_18" ? "Let back in" : "Keep it"))))))
+          : el("div", { class: "empty", text: "No open reports." })),
       el("div", { class: "card" }, el("h3", { text: `All groups (${num(r.groups.length)})` }),
         r.groups.length ? el("table", {}, el("thead", {}, el("tr", {}, ...["Group", "Members", "Who joins", ""].map((h) => el("th", { text: h })))),
           el("tbody", {}, ...r.groups.map((g) => el("tr", {},
@@ -1905,11 +1920,8 @@ const RENDER = {
             el("td", { style: "text-align: right; white-space: nowrap;" },
               g.verified ? actBtn(g, "unverify", "Unverify") : actBtn(g, "verify", "Verify"),
               g.state === "hidden" ? actBtn(g, "restore", "Restore") : actBtn(g, "hide", "Hide"))))))
-          : el("div", { class: "empty", text: "No groups yet." })),
-      el("div", { class: "card" }, el("h3", { text: `Reports (${num(v.reports.length)})` }),
-        v.reports.length ? el("table", {}, el("tbody", {}, ...v.reports.map((x) => el("tr", {}, el("td", { text: x.group || "–" }),
-          el("td", { text: (x.auto ? "Scam shield: " : "") + (x.reason || "") }), el("td", { class: "small muted", text: x.text || "" })))))
-          : el("div", { class: "empty", text: "No open reports." })));
+          : el("div", { class: "empty", text: "No groups yet." }),
+        el("div", { style: "margin-top: 10px;" }, make)));
   },
 
   async whatsapp(main) {
@@ -2055,6 +2067,117 @@ const RENDER = {
   },
 };
 
+
+
+// ------------------------------------------------------------ Groups: countries (Dec 2026, no build needed)
+const FLAG_COLOURS = {
+  UG: ["#000", "#FCDC04", "#D90000"], KE: ["#000", "#BB0000", "#006600"], NG: ["#008751", "#fff", "#008751", "v"],
+  GH: ["#CE1126", "#FCD116", "#006B3F"], TZ: ["#1EB53A", "#FCD116", "#000", "#00A3DD"], RW: ["#20603D", "#FAD201", "#00A1DE"],
+  SS: ["#000", "#DA121A", "#078930"], ZA: ["#007A4D", "#FFB612", "#DE3831", "#002395"], CD: ["#007FFF", "#F7D618", "#CE1021"],
+  CI: ["#F77F00", "#fff", "#009E60", "v"], CM: ["#007A5E", "#CE1126", "#FCD116", "v"], SN: ["#00853F", "#FDEF42", "#E31B23", "v"],
+  ET: ["#078930", "#FCDD09", "#DA121A"], AO: ["#CC092F", "#000"], HT: ["#00209F", "#D21034"], JM: ["#000", "#FED100", "#009B3A"],
+  ZM: ["#198A00", "#DE2010", "#000", "#EF7D00"], ZW: ["#006400", "#FFD200", "#D40000", "#000"], MW: ["#000", "#CE1126", "#339E35"],
+  MZ: ["#009A44", "#000", "#FCE100"], BW: ["#75AADB", "#000", "#75AADB"], NA: ["#003580", "#D21034", "#009543"],
+  BI: ["#CE1126", "#fff", "#1EB53A"], SO: ["#4189DD", "#fff", "#4189DD"], SD: ["#D21034", "#fff", "#000"],
+  ML: ["#14B53A", "#FCD116", "#CE1126", "v"], BF: ["#EF2B2D", "#009E49"], NE: ["#E05206", "#fff", "#0DB02B"],
+  BJ: ["#008751", "#FCD116", "#E8112D"], TG: ["#006A4E", "#FFCE00", "#006A4E", "#FFCE00"], GN: ["#CE1126", "#FCD116", "#009460", "v"],
+  SL: ["#1EB53A", "#fff", "#0072C6"], LR: ["#BF0A30", "#fff", "#002868"], GM: ["#CE1126", "#0C1C8C", "#3A7728"],
+  GA: ["#009E60", "#FCD116", "#3A75C4"], CG: ["#009543", "#FBDE4A", "#DC241F"], MG: ["#fff", "#FC3D32", "#007E3A"],
+  EG: ["#CE1126", "#fff", "#000"], MA: ["#C1272D", "#006233"], DZ: ["#006233", "#fff", "v"], TN: ["#E70013", "#fff"],
+  TT: ["#CE1126", "#000", "#fff"], BB: ["#00267F", "#FFC726", "#00267F", "v"], BS: ["#00778B", "#FFC72C", "#00778B"],
+  GB: ["#012169", "#fff", "#C8102E"], US: ["#B22234", "#fff", "#3C3B6E"], CA: ["#D80621", "#fff", "#D80621", "v"],
+  FR: ["#0055A4", "#fff", "#EF4135", "v"], BE: ["#000", "#FDDA24", "#EF3340", "v"], DE: ["#000", "#DD0000", "#FFCE00"],
+  IT: ["#009246", "#fff", "#CE2B37", "v"], PT: ["#006600", "#FF0000", "v"], NL: ["#AE1C28", "#fff", "#21468B"],
+  IE: ["#169B62", "#fff", "#FF883E", "v"], SE: ["#006AA7", "#FECC00"], AE: ["#00732F", "#fff", "#000"], SA: ["#006C35", "#fff"],
+  QA: ["#8A1538", "#fff"], AU: ["#012169", "#fff", "#E4002B"], BR: ["#009C3B", "#FFDF00", "#002776"],
+};
+
+function countryName(cc, lang) {
+  try { return new Intl.DisplayNames([lang || "en"], { type: "region" }).of(cc) || cc; } catch (e) { return cc; }
+}
+
+function drawCountryPicture(cc, title) {
+  const cv = document.createElement("canvas"); cv.width = cv.height = 640;
+  const x = cv.getContext("2d");
+  const spec = FLAG_COLOURS[cc] || ["#F08A2E", "#176C4B"];
+  const vertical = spec[spec.length - 1] === "v";
+  const cols = vertical ? spec.slice(0, -1) : spec;
+  cols.forEach((c, i) => {
+    x.fillStyle = c;
+    if (vertical) x.fillRect(i * 640 / cols.length, 0, 640 / cols.length + 1, 640);
+    else x.fillRect(0, i * 640 / cols.length, 640, 640 / cols.length + 1);
+  });
+  const g = x.createLinearGradient(0, 330, 0, 640);
+  g.addColorStop(0, "rgba(15,17,17,0)"); g.addColorStop(0.45, "rgba(15,17,17,0.78)"); g.addColorStop(1, "rgba(15,17,17,0.94)");
+  x.fillStyle = g; x.fillRect(0, 330, 640, 310);
+  x.beginPath(); x.arc(320, 230, 118, 0, Math.PI * 2); x.fillStyle = "rgba(255,255,255,0.94)"; x.fill(); x.lineWidth = 6; x.strokeStyle = "rgba(15,17,17,0.35)"; x.stroke();
+  x.fillStyle = "#0F1111"; x.textAlign = "center"; x.font = "900 112px 'Arial Black', Arial, sans-serif"; x.fillText(cc, 320, 270);
+  x.fillStyle = "#fff";
+  let size = 74; x.font = `900 ${size}px 'Arial Black', Arial, sans-serif`;
+  while (x.measureText(title).width > 590 && size > 34) { size -= 4; x.font = `900 ${size}px 'Arial Black', Arial, sans-serif`; }
+  x.fillText(title, 320, 500);
+  x.font = "700 40px Arial, sans-serif"; x.globalAlpha = 0.9; x.fillText("on Wano", 320, 566); x.globalAlpha = 1;
+  return cv;
+}
+
+async function uploadCanvas(cv, name) {
+  const blob = await new Promise((res) => cv.toBlob(res, "image/jpeg", 0.9));
+  const form = new FormData(); form.append("video", blob, name);
+  let r;
+  try { r = await fetch("/video/upload?isImage=true", { method: "POST", headers: { "Authorization": "Bearer " + token }, body: form }); }
+  catch (e) { throw new ApiError(0, "Can't reach the server. Check your internet."); }
+  const d = await r.json().catch(() => null);
+  if (!r.ok || !d || !d.url) throw new ApiError(r.status, (d && d.detail) || "Picture upload failed");
+  return d.url;
+}
+
+function countriesCard(main, c) {
+  const box = el("div", {});
+  const open = (cc) => {
+    const lang = el("select", {}, ...[["en", "English"], ["fr", "French"], ["pt", "Portuguese"], ["sw", "Swahili"]].map(([k, t]) => el("option", { value: k, text: t })));
+    const name = el("input", { type: "text", style: "width: 100%;" });
+    const about = el("textarea", { rows: 3, style: "width: 100%;" });
+    const welcome = el("textarea", { rows: 4, style: "width: 100%;" });
+    const also = el("input", { type: "text", placeholder: "Other countries this group serves, e.g. CG, GA (optional)", style: "width: 100%;" });
+    const pic = el("div", { style: "width: 160px; height: 160px;" });
+    const fill = () => {
+      const t = c.templates[lang.value], n = countryName(cc, lang.value);
+      name.value = t.name.replace("{country}", n); about.value = t.about.replace(/\{country\}/g, n); welcome.value = t.welcome.replace(/\{country\}/g, n);
+      draw();
+    };
+    const draw = () => { const cv = drawCountryPicture(cc, countryName(cc, lang.value)); cv.style.cssText = "width:160px;height:160px;border-radius:12px;"; pic.replaceChildren(cv); };
+    lang.onchange = fill;
+    const go = el("button", { class: "btn", text: "Make the group", onclick: async (e) => {
+      if (!confirm(`Make "${name.value}" for ${countryName(cc)}, run by @WanoTeam, with this welcome pinned? Nobody sees it until the Groups switch is on.`)) return;
+      const out = await act(e.target, async () => {
+        const url = await uploadCanvas(pic.querySelector("canvas"), `wano-group-${cc.toLowerCase()}.jpg`);
+        return api("POST", "/groups/admin/countries", { cc, name: name.value, about: about.value, welcome: welcome.value, photo: url,
+          also: also.value.split(/[ ,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean) });
+      });
+      if (out) { toast(`Made ${out.name}`); RENDER.groups(main); }
+    } });
+    box.replaceChildren(el("div", { class: "card", style: "margin-top: 12px; background: var(--bg-soft, #f6f6f6);" },
+      el("h3", { text: `New group for ${countryName(cc)} (${cc})` }),
+      el("div", { class: "row", style: "gap: 16px; align-items: flex-start;" }, pic,
+        el("div", { style: "flex: 1; display: grid; gap: 8px;" },
+          el("label", { class: "small", text: "Language" }), lang, el("label", { class: "small", text: "Name" }), name,
+          el("label", { class: "small", text: "What the group is about" }), about,
+          el("label", { class: "small", text: "Welcome message (posted by @WanoTeam and pinned)" }), welcome, also,
+          el("div", { class: "row", style: "gap: 8px;" }, go, el("button", { class: "btn secondary", text: "Cancel", onclick: () => box.replaceChildren() }))))));
+    fill();
+  };
+  const waiting = c.countries.filter((x) => !x.group), served = c.countries.filter((x) => x.group);
+  return el("div", { class: "card" }, el("h3", { text: "Country groups" }),
+    el("p", { class: "small muted", text: `Countries with ${c.minimum} or more Wano accounts. A new country gets its group here in about a minute, with no build: pick the language, check the words, and the picture is drawn from the flag colours. People in that country see it first under "Near you".` }),
+    waiting.length ? el("table", {}, el("thead", {}, el("tr", {}, ...["Needs a group", "Accounts", ""].map((h) => el("th", { text: h })))),
+      el("tbody", {}, ...waiting.map((x) => el("tr", {}, el("td", { text: `${countryName(x.cc)} (${x.cc})` }), el("td", { text: num(x.people) }),
+        el("td", { style: "text-align: right;" }, el("button", { class: "btn small", text: "Make group", onclick: () => open(x.cc) }))))))
+      : el("div", { class: "empty", text: "Every country with enough people has a group." }),
+    box,
+    el("details", { style: "margin-top: 10px;" }, el("summary", { text: `Countries with a group (${served.length})` }),
+      el("table", {}, el("tbody", {}, ...served.map((x) => el("tr", {}, el("td", { text: `${countryName(x.cc)} (${x.cc})` }),
+        el("td", { text: num(x.people) + " accounts" }), el("td", { text: x.group.name }), el("td", { text: num(x.group.members) + " members" })))))));
+}
 
 // ------------------------------------------------------------ Wano TV titles editor
 

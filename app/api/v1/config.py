@@ -91,7 +91,11 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 # Dec 2026, server only: winning back people who left
                 "winback_email", "winback_push",
                 # Dec 2026, app 2.3.76
-                "groups_staff", "groups_v2", "follow_nudge", "why_labels")
+                "groups_staff", "groups_v2", "follow_nudge", "why_labels",
+                # Dec 2026, groups after the pressure tests (server now, app 2.3.77)
+                "groups_safety", "groups_live",
+                # Dec 2026, app 2.3.76 (235): features moved out of Settings to where people look
+                "settings_tidy")
 
 
 @router.get("/features")

@@ -717,7 +717,14 @@ async def permanently_delete_user(
             {"creator_id": ObjectId(current_user)},
             {"$set": {"is_active": False, "updated_at": now}}
         )
-        
+
+        # Groups: their messages lose their words, they leave every group, owned groups pass on
+        try:
+            from app.services import groups_plus
+            await groups_plus.forget_user(db, ObjectId(current_user))
+        except Exception:
+            logger.exception("groups cleanup failed for deleted account %s", current_user)
+
         return
     except HTTPException:
         raise
