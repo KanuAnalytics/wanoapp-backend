@@ -222,9 +222,10 @@ async def admin_serves(gid: str, body: ServesIn, _: str = Depends(require_admin)
 
 
 @router.post("/admin/{gid}/post", status_code=201)
-async def admin_post(gid: str, text: str = Form(..., min_length=2, max_length=2000),
+async def admin_post(gid: str, text: Optional[str] = Form(None, min_length=2, max_length=2000),
                      files: List[UploadFile] = File(default=[]), client_id: Optional[str] = Form(None, max_length=64),
-                     photo_urls: List[str] = Form(default=[]), admin: str = Depends(require_admin)):
+                     photo_urls: List[str] = Form(default=[]), post_id: Optional[str] = Form(None, max_length=40),
+                     admin: str = Depends(require_admin)):
     """Post in one of Wano's own groups as @WanoTeam (its official owner): text, plus up to 2 photos
     (uploaded, or links to Wano's stock-photo library's download server)."""
     from app.services import admin_log
@@ -237,8 +238,26 @@ async def admin_post(gid: str, text: str = Form(..., min_length=2, max_length=20
     data = await _read_files(files) if files else []
     for u in photo_urls:
         data.append((await plus.stock_photo(u), "photo"))
-    out = await plus.post_as_team(db, gid, text, data, client_id)
-    await admin_log.record(db, admin, "group_team_post", {"group": gid, "photos": len(data)})
+    if not text and not post_id:
+        raise HTTPException(status_code=422, detail="Add a message")
+    out = await plus.post_as_team(db, gid, text, data, client_id, post_id=post_id)
+    await admin_log.record(db, admin, "group_team_post", {"group": gid, "photos": len(data), "video": post_id})
+    return out
+
+
+class TeamEditIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    about: Optional[StrictStr] = Field(None, max_length=1000)
+    rules: Optional[List[StrictStr]] = Field(None, max_length=10)
+
+
+@router.patch("/admin/{gid}/team")
+async def admin_team_edit(gid: str, body: TeamEditIn, admin: str = Depends(require_admin)):
+    """A Wano group's description and rules, set as @WanoTeam (groups run by @WanoTeam or Wano staff)."""
+    from app.services import admin_log
+    db = get_database()
+    out = await plus.edit_as_team(db, gid, **body.model_dump())
+    await admin_log.record(db, admin, "group_team_edit", {"group": gid})
     return out
 
 

@@ -571,3 +571,37 @@ async def test_T2_photo_by_link_only_from_storyblocks(client, db, store, fake, m
     assert seen == [good, good]
     r = await client.post(f"{G}/admin/{gid}/post", data={"text": "three", "photo_urls": [good, good, good]}, headers=ha)
     assert r.status_code == 422
+
+
+async def test_T3_staff_group_gets_wano_team_videos_and_description(client, db, store, fake):
+    from tests.pressure.conftest import make_video
+    await _switch(db, **{**ON, "groups": False})
+    team, _ = await make_user(db, username="WanoTeam", official=True, staff_role="owner")
+    boss, _ = await make_user(db, user_type="admin", staff_role="admin")      # a Wano staff account's group
+    gid = await _group(db, boss, name="HELP KATANGA")
+    creator, _ = await make_user(db, username="Dan256")
+    vid = await make_video(db, creator, privacy="public")
+    admin, ha = await make_user(db, user_type="admin")
+    r = await client.post(f"{G}/admin/{gid}/post", data={"post_id": str(vid), "text": "From @Dan256 🙏", "client_id": "v1"}, headers=ha)
+    assert r.status_code == 201, r.text
+    m = await db.group_messages.find_one({"group_id": gid, "kind": "post"})
+    assert str(m["sender_id"]) == str(team) and str(m["post_id"]) == str(vid)
+    tm = await db.group_members.find_one({"_id": f"{gid}:{team}"})
+    assert tm["role"] == "admin" and tm["state"] == "member"
+    assert (await db.groups.find_one({"_id": gid}))["members_count"] == 2
+    # again: no second join
+    r = await client.post(f"{G}/admin/{gid}/post", data={"text": "Welcome everyone"}, headers=ha)
+    assert r.status_code == 201 and (await db.groups.find_one({"_id": gid}))["members_count"] == 2
+    # description and rules
+    r = await client.patch(f"{G}/admin/{gid}/team", json={"about": "Stories from Katanga, Kampala.", "rules": ["Be kind"]}, headers=ha)
+    assert r.status_code == 200, r.text
+    g = await db.groups.find_one({"_id": gid})
+    assert g["about"].startswith("Stories") and g["rules"] == ["Be kind"]
+    # nothing at all is refused, a member's group is refused, a private video is refused
+    assert (await client.post(f"{G}/admin/{gid}/post", data={}, headers=ha)).status_code == 422
+    u, _ = await make_user(db)
+    theirs = await _group(db, u, name="Mine")
+    assert (await client.post(f"{G}/admin/{theirs}/post", data={"text": "hello all"}, headers=ha)).status_code == 409
+    assert (await client.patch(f"{G}/admin/{theirs}/team", json={"about": "x" * 20}, headers=ha)).status_code == 409
+    priv = await make_video(db, creator, privacy="private")
+    assert (await client.post(f"{G}/admin/{gid}/post", data={"post_id": str(priv)}, headers=ha)).status_code == 404

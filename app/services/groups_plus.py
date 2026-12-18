@@ -907,27 +907,64 @@ groups_loop = GroupsLoop()
 
 
 # ------------------------------------------------------------------ Wano Team posts
-async def post_as_team(db, gid: str, text: str, photos: list, client_id: Optional[str] = None) -> dict:
-    """Admin > Groups: a conversation starter in one of Wano's own groups, sent as
-    its official owner (@WanoTeam) with every usual check (blocked words, scam
-    shield, photo checks). Only Wano's groups: a member's group is never posted in."""
+async def _team_in(db, gid: str):
+    """Wano Team's place in one of Wano's groups: groups run by @WanoTeam, or by a
+    Wano staff account (then @WanoTeam joins as an admin the first time). Never a
+    member's group."""
+    from app.services import staff
     g = await db.groups.find_one({"_id": g_._oid(gid), "state": "active"})
     if not g:
         raise HTTPException(status_code=404, detail="Not found")
-    owner = await db.users.find_one({"_id": g.get("owner_id"), "official": True, "is_active": True}, {"_id": 1})
-    if not owner:
-        raise HTTPException(status_code=409, detail="Only Wano's own groups (run by @WanoTeam)")
+    team = await db.users.find_one({"official": True, "is_active": True}, {"_id": 1}, sort=[("_id", 1)])
+    if not team:
+        raise HTTPException(status_code=409, detail="No official Wano Team account is set")
+    if g.get("owner_id") != team["_id"]:
+        owner = await db.users.find_one({"_id": g.get("owner_id"), "is_active": {"$ne": False}},
+                                        {"staff_role": 1, "user_type": 1, "official": 1})
+        if not owner or not (owner.get("official") or staff.is_staff(owner)):
+            raise HTTPException(status_code=409, detail="Only Wano's own groups (run by @WanoTeam or Wano staff)")
+        mid = f"{g['_id']}:{team['_id']}"
+        m = await db.group_members.find_one({"_id": mid})
+        if not m or m.get("state") != "member" or m.get("role") not in ("owner", "admin"):
+            now = g_._now()
+            await db.group_members.update_one(
+                {"_id": mid},
+                {"$set": {"group_id": g["_id"], "user_id": team["_id"], "role": "admin", "state": "member",
+                          "joined_at": (m or {}).get("joined_at") or now, "notify": "mentions"},
+                 "$setOnInsert": {"last_read": now}}, upsert=True)
+            if not m or m.get("state") != "member":
+                await db.groups.update_one({"_id": g["_id"]}, {"$inc": {"members_count": 1}})
+    return str(team["_id"])
+
+
+async def post_as_team(db, gid: str, text: Optional[str], photos: list, client_id: Optional[str] = None,
+                       post_id: Optional[str] = None) -> dict:
+    """Admin > Groups: a post in one of Wano's own groups, sent as @WanoTeam with every
+    usual check (blocked words, scam shield, photo checks): text, up to 2 photos, or a
+    Wano video shared in (with optional words)."""
     if any(kind != "photo" for _, kind in photos):
         raise HTTPException(status_code=422, detail="Photos only")
-    me = str(owner["_id"])
+    if post_id and photos:
+        raise HTTPException(status_code=422, detail="A shared video is its own message")
+    me = await _team_in(db, gid)
     if photos:
         return await g_.send_media(db, me, gid, photos, caption=text, client_id=client_id)
+    if post_id:
+        return await g_.send(db, me, gid, post_id=post_id, text=text or None, client_id=client_id)
     return await g_.send(db, me, gid, text=text, client_id=client_id)
+
+
+async def edit_as_team(db, gid: str, **changes) -> dict:
+    """Admin > Groups: a Wano group's description and rules, set as @WanoTeam."""
+    me = await _team_in(db, gid)
+    return await g_.update(db, me, gid, **{k: v for k, v in changes.items() if v is not None})
 
 
 # Only Storyblocks' download server (Wano's stock-photo plan): never any other
 # address, no redirects, at most one photo's size.
 STOCK_HOSTS = {"d2j2uxe7jasn0r.cloudfront.net"}
+# Storyblocks labels some pictures as plain files; chat_media decides if it is a photo.
+OCTET = {"application/octet-stream", "binary/octet-stream"}
 
 
 async def stock_photo(url: str) -> bytes:
@@ -944,7 +981,8 @@ async def stock_photo(url: str) -> bytes:
     try:
         async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as c:
             async with c.stream("GET", url) as r:
-                if r.status_code != 200 or not (r.headers.get("content-type") or "").startswith("image/"):
+                ctype = (r.headers.get("content-type") or "").split(";")[0].strip().lower()
+                if r.status_code != 200 or not (ctype.startswith("image/") or ctype in OCTET):
                     raise HTTPException(status_code=422, detail="That photo link didn't work (it may have expired)")
                 chunks, size = [], 0
                 async for chunk in r.aiter_bytes():
