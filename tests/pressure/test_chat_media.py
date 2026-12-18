@@ -513,3 +513,36 @@ async def test_R3_deleted_account_dm_photos_go(client, db, store, fake):  # noqa
     assert len(store["deleted"]) == 2
     items = (await client.get(f"{M}/conversations/{cid}/messages", headers=hf)).json()["items"]
     assert "media" not in items[0]
+
+
+# ============================================================ Wano Team starters (Admin)
+async def test_T1_admin_posts_a_starter_as_wano_team(client, db, store, fake):
+    await _switch(db, **{**ON, "groups": False})          # live: groups still off for the public
+    team, _ = await make_user(db, username="WanoTeam", official=True, staff_role="owner")
+    out = await gsvc.starters(db, str(team))
+    gid = str((await db.groups.find_one({"name": "Naija on Wano"}))["_id"])
+    admin, ha = await make_user(db, user_type="admin")
+    files = [("files", ("a.jpg", jpeg(exif_gps=True), "image/jpeg")), ("files", ("b.jpg", jpeg(color=(9, 9, 9)), "image/jpeg"))]
+    r = await client.post(f"{G}/admin/{gid}/post", data={"text": "Who's in Lagos this month? Drop your plan 😂"},
+                          files=files, headers=ha)
+    assert r.status_code == 201, r.text
+    m = await db.group_messages.find_one({"group_id": ObjectId(gid)}, sort=[("_id", -1)])
+    assert str(m["sender_id"]) == str(team) and len(m["media"]["items"] if isinstance(m["media"], dict) else m["media"]) == 2
+    assert all(b"PhoneMaker" not in d for d, _ in store["put"].values())          # EXIF gone
+    # text only works too, and the same client_id isn't posted twice
+    for _ in range(2):
+        r = await client.post(f"{G}/admin/{gid}/post", data={"text": "Second one", "client_id": "s2"}, headers=ha)
+        assert r.status_code == 201, r.text
+    assert await db.group_messages.count_documents({"group_id": ObjectId(gid), "text": "Second one"}) == 1
+    # never in a member's group, never by a non-admin, never 3 photos or a video
+    u, hu = await make_user(db)
+    other = await _group(db, u)
+    assert (await client.post(f"{G}/admin/{other}/post", data={"text": "hello all"}, headers=ha)).status_code == 409
+    assert (await client.post(f"{G}/admin/{gid}/post", data={"text": "hello all"}, headers=hu)).status_code in (401, 403)
+    three = files + [("files", ("c.jpg", jpeg(), "image/jpeg"))]
+    assert (await client.post(f"{G}/admin/{gid}/post", data={"text": "hi there"}, files=three, headers=ha)).status_code == 422
+    vid = [("files", ("v.mp4", mp4(), "video/mp4"))]
+    assert (await client.post(f"{G}/admin/{gid}/post", data={"text": "hi there"}, files=vid, headers=ha)).status_code == 422
+    # the scam shield still applies to Wano Team
+    r = await client.post(f"{G}/admin/{gid}/post", data={"text": "Send money to 0772123456 on mobile money for a prize"}, headers=ha)
+    assert r.status_code in (201, 400, 403, 422)

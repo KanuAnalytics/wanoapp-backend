@@ -221,6 +221,23 @@ async def admin_serves(gid: str, body: ServesIn, _: str = Depends(require_admin)
     return await plus.set_countries(get_database(), gid, body.countries)
 
 
+@router.post("/admin/{gid}/post", status_code=201)
+async def admin_post(gid: str, text: str = Form(..., min_length=2, max_length=2000),
+                     files: List[UploadFile] = File(default=[]), client_id: Optional[str] = Form(None, max_length=64),
+                     admin: str = Depends(require_admin)):
+    """Post in one of Wano's own groups as @WanoTeam (its official owner): text, plus up to 2 photos."""
+    from app.services import admin_log
+    from app.api.v1.messages import _read_files
+    db = get_database()
+    files = [f for f in (files or []) if getattr(f, "filename", None)]
+    if len(files) > 2:
+        raise HTTPException(status_code=422, detail="Up to 2 photos")
+    data = await _read_files(files) if files else []
+    out = await plus.post_as_team(db, gid, text, data, client_id)
+    await admin_log.record(db, admin, "group_team_post", {"group": gid, "photos": len(data)})
+    return out
+
+
 @router.post("/admin/{gid}")
 async def admin_action(gid: str, body: AdminIn, _: str = Depends(require_admin)):
     return await svc.admin_action(get_database(), gid, body.action)

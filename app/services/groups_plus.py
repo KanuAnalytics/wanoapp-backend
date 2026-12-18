@@ -904,3 +904,22 @@ class GroupsLoop:
 
 
 groups_loop = GroupsLoop()
+
+
+# ------------------------------------------------------------------ Wano Team posts
+async def post_as_team(db, gid: str, text: str, photos: list, client_id: Optional[str] = None) -> dict:
+    """Admin > Groups: a conversation starter in one of Wano's own groups, sent as
+    its official owner (@WanoTeam) with every usual check (blocked words, scam
+    shield, photo checks). Only Wano's groups: a member's group is never posted in."""
+    g = await db.groups.find_one({"_id": g_._oid(gid), "state": "active"})
+    if not g:
+        raise HTTPException(status_code=404, detail="Not found")
+    owner = await db.users.find_one({"_id": g.get("owner_id"), "official": True, "is_active": True}, {"_id": 1})
+    if not owner:
+        raise HTTPException(status_code=409, detail="Only Wano's own groups (run by @WanoTeam)")
+    if any(kind != "photo" for _, kind in photos):
+        raise HTTPException(status_code=422, detail="Photos only")
+    me = str(owner["_id"])
+    if photos:
+        return await g_.send_media(db, me, gid, photos, caption=text, client_id=client_id)
+    return await g_.send(db, me, gid, text=text, client_id=client_id)
