@@ -34,6 +34,8 @@ class UpdateIn(BaseModel):
     invite_on: Optional[StrictBool] = None
     new_invite: Optional[StrictBool] = None
     link_direct: Optional[StrictBool] = None
+    # 2.3.76: a picture uploaded from the app (Wano's own storage only); "" removes it
+    photo: Optional[StrictStr] = Field(None, max_length=2048, description="Group photo (2.3.76): a Wano upload URL, or \"\" to remove")
 
 
 class JoinIn(BaseModel):

@@ -159,7 +159,9 @@ def _group_out(g: dict, me_member: Optional[dict] = None) -> dict:
             "links_off": bool(g.get("links_off")), "link_direct": bool(g.get("link_direct")),
             "role": (me_member or {}).get("role") if (me_member or {}).get("state") == "member" else None,
             "pending": (me_member or {}).get("state") == "pending",
-            "muted": (me_member or {}).get("notify", "all"), "full": int(g.get("members_count") or 0) >= MAX_MEMBERS}
+            "muted": (me_member or {}).get("notify", "all"), "full": int(g.get("members_count") or 0) >= MAX_MEMBERS,
+            # 2.3.76: the group's own picture (admins set it; Wano's nudity check looks at it like a profile picture)
+            "photo": g.get("photo") if isinstance(g.get("photo"), str) else None}
 
 
 async def _group(db, gid) -> dict:
@@ -246,10 +248,61 @@ async def update(db, me_id: str, gid: str, **changes) -> dict:
         s["join_mode"] = changes["join_mode"]
     if changes.get("new_invite"):
         s["invite_code"], s["invite_on"] = _code(), True
-    if s:
-        await db.groups.update_one({"_id": g["_id"]}, {"$set": s})
+    unset = {}
+    photo = changes.get("photo")
+    if photo is not None:
+        from app.services import nudity_check
+        if photo == "":
+            unset = {"photo": ""}
+        elif not nudity_check.allowed(photo):
+            raise HTTPException(status_code=422, detail="Use a photo uploaded from the Wano app")
+        else:
+            s.update({"photo": photo, "photo_by": me["_id"], "photo_at": _now()})
+    if s or unset:
+        await db.groups.update_one({"_id": g["_id"]}, {**({"$set": s} if s else {}), **({"$unset": unset} if unset else {})})
+    if s.get("photo"):
+        _check_photo_soon(db, g["_id"], s["photo"])
     g = await _group(db, gid)
     return {**_group_out(g, m), "invite_link": _link(g)}
+
+
+def _check_photo_soon(db, gid: ObjectId, url: str) -> None:
+    import asyncio
+    try:
+        asyncio.get_running_loop().create_task(check_photo(db, gid, url))
+    except RuntimeError:
+        pass
+
+
+async def check_photo(db, gid: ObjectId, url: str) -> str:
+    """Wano's nudity check on a new group photo, like a profile picture: with
+    "nudity_check" on it looks; with "nudity_hold" on too, a clear nude photo
+    is taken down at once (kept as photo_held for an admin)."""
+    from app.services import creator_push, nudity_check
+    try:
+        if not await creator_push.on(db, nudity_check.SWITCH):
+            return "off"
+        hold_on = await creator_push.on(db, nudity_check.HOLD_SWITCH)
+        key = f"group-photo:{gid}:{url}"
+        if not await nudity_check.claim(db, key):
+            return "skipped"
+        data = await nudity_check._fetch(url)
+        found = await asyncio.to_thread(nudity_check._detect_many, [data]) if data else None
+        if found is None:
+            await nudity_check._finish(db, key, "failed")
+            return "failed"
+        v, shown = nudity_check.verdict(found)
+        held = False
+        if v == "strong" and hold_on:
+            r = await db.groups.update_one({"_id": gid, "photo": url},
+                                           {"$unset": {"photo": ""}, "$set": {"photo_held": url, "photo_held_at": _now()}})
+            held = r.modified_count == 1
+        await nudity_check._finish(db, key, "done", verdict=v, held=held, kind="group_photo", group_id=gid,
+                                   found=shown[:12], url=url if v != "clean" else None)
+        return v
+    except Exception:
+        logger.exception("groups: photo check failed for %s", gid)
+        return "failed"
 
 
 async def get(db, me_id: str, gid: str) -> dict:
