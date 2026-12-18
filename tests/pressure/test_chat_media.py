@@ -546,3 +546,28 @@ async def test_T1_admin_posts_a_starter_as_wano_team(client, db, store, fake):
     # the scam shield still applies to Wano Team
     r = await client.post(f"{G}/admin/{gid}/post", data={"text": "Send money to 0772123456 on mobile money for a prize"}, headers=ha)
     assert r.status_code in (201, 400, 403, 422)
+
+
+async def test_T2_photo_by_link_only_from_storyblocks(client, db, store, fake, monkeypatch):
+    await _switch(db, **{**ON, "groups": False})
+    team, _ = await make_user(db, username="WanoTeam", official=True, staff_role="owner")
+    await gsvc.starters(db, str(team))
+    gid = str((await db.groups.find_one({"name": "Kenya on Wano"}))["_id"])
+    admin, ha = await make_user(db, user_type="admin")
+    seen = []
+
+    async def fake_stock(url):
+        seen.append(url)
+        return jpeg()
+    good = "https://d2j2uxe7jasn0r.cloudfront.net/content/image/x/a.jpg?Expires=1&Signature=s"
+    for bad in ["http://d2j2uxe7jasn0r.cloudfront.net/a.jpg", "https://evil.example/a.jpg",
+                "https://d2j2uxe7jasn0r.cloudfront.net.evil.example/a.jpg", "https://u:p@d2j2uxe7jasn0r.cloudfront.net/a.jpg",
+                "https://d2j2uxe7jasn0r.cloudfront.net:8443/a.jpg", "https://169.254.169.254/latest"]:
+        r = await client.post(f"{G}/admin/{gid}/post", data={"text": "hello all", "photo_urls": [bad]}, headers=ha)
+        assert r.status_code == 422, (bad, r.text)
+    monkeypatch.setattr(gp, "stock_photo", fake_stock)
+    r = await client.post(f"{G}/admin/{gid}/post", data={"text": "Nyama choma on the 25th?", "photo_urls": [good, good]}, headers=ha)
+    assert r.status_code == 201, r.text
+    assert seen == [good, good]
+    r = await client.post(f"{G}/admin/{gid}/post", data={"text": "three", "photo_urls": [good, good, good]}, headers=ha)
+    assert r.status_code == 422

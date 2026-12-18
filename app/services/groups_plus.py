@@ -923,3 +923,37 @@ async def post_as_team(db, gid: str, text: str, photos: list, client_id: Optiona
     if photos:
         return await g_.send_media(db, me, gid, photos, caption=text, client_id=client_id)
     return await g_.send(db, me, gid, text=text, client_id=client_id)
+
+
+# Only Storyblocks' download server (Wano's stock-photo plan): never any other
+# address, no redirects, at most one photo's size.
+STOCK_HOSTS = {"d2j2uxe7jasn0r.cloudfront.net"}
+
+
+async def stock_photo(url: str) -> bytes:
+    import httpx
+    from urllib.parse import urlsplit
+    from app.services import chat_media as cm
+    try:
+        u = urlsplit(url)
+    except Exception:
+        u = None
+    if not u or u.scheme != "https" or u.hostname not in STOCK_HOSTS or u.port not in (None, 443) \
+            or u.username or u.password:
+        raise HTTPException(status_code=422, detail="Photo links must be Storyblocks downloads")
+    try:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as c:
+            async with c.stream("GET", url) as r:
+                if r.status_code != 200 or not (r.headers.get("content-type") or "").startswith("image/"):
+                    raise HTTPException(status_code=422, detail="That photo link didn't work (it may have expired)")
+                chunks, size = [], 0
+                async for chunk in r.aiter_bytes():
+                    size += len(chunk)
+                    if size > cm.PHOTO_MAX_BYTES:
+                        raise HTTPException(status_code=413, detail="That photo is too big")
+                    chunks.append(chunk)
+                return b"".join(chunks)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="Couldn't get that photo. Try again.")
