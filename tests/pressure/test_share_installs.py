@@ -68,9 +68,9 @@ async def test_SI4_each_page_says_what_was_shared(client, db):
     r = await client.get(f"/u/{uid}", headers={"User-Agent": IPHONE})
     assert "ct=share_profile" in r.text
     r = await client.get("/app", headers={"User-Agent": ANDROID})
-    assert "utm_medium%253Dapp" in r.text and "intent://#Intent;scheme=wano" in r.text
+    assert "utm_medium%253Dapp" in r.text and "intent:///app#Intent;scheme=wano" in r.text
     r = await client.get("/v/000000000000000000000000", headers={"User-Agent": ANDROID})
-    assert r.status_code == 404 and "intent://#Intent" in r.text   # not available: still a way to get Wano
+    assert r.status_code == 404 and "intent:///app#Intent" in r.text   # not available: still a way to get Wano
 
 
 async def test_SI5_hostile_settings_never_reach_the_page(client, db, monkeypatch):

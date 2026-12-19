@@ -400,9 +400,10 @@ def _store_links(path: str):
 
 def _in_app(path: Optional[str]) -> str:
     """The path the app is opened at (wano://<path>). Installed apps understand
-    v/, u/ and tv/<id>; anything else (invite, group and question links) opens
-    the app's home (wano://, as the /app page does) instead of "Unmatched route"."""
-    return path if path and re.fullmatch(r"(v|u|tv)/[0-9a-f]{24}", path) else ""
+    v/, u/ and tv/<id>; anything else (the /app page, invite, group and question
+    links) opens the app's home as wano:///app, which every app version sends to
+    Home. (A bare wano:// does nothing when tapped in Facebook's browser on iPhone.)"""
+    return path if path and re.fullmatch(r"(v|u|tv)/[0-9a-f]{24}", path) else "/app"
 
 
 def _cta(video_id: Optional[str], path: Optional[str] = None) -> str:

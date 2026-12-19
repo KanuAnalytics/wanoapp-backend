@@ -83,7 +83,7 @@ async def test_tv_page(client, db):
 
 async def test_app_page(client, db):
     r = await client.get("/app")
-    assert r.status_code == 200 and "apps.apple.com" in r.text and 'href="wano://"' in r.text
+    assert r.status_code == 200 and "apps.apple.com" in r.text and 'href="wano:///app"' in r.text
 
 
 async def test_old_links_go_to_new_pages(client, db):
