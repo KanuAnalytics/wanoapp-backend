@@ -112,3 +112,5 @@ from app.api.v1.age import router as age_router  # noqa: E402
 api_router.include_router(age_router, prefix="/age", tags=["age"])
 from app.api.v1.whats_new import router as whats_new_router  # noqa: E402
 api_router.include_router(whats_new_router, prefix="/whats-new", tags=["whats new"])
+from app.api.v1.client_errors import router as client_errors_router  # noqa: E402
+api_router.include_router(client_errors_router, prefix="/client-errors", tags=["app health"])

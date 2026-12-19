@@ -1,4 +1,6 @@
-from fastapi import APIRouter, HTTPException
+import re
+
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from app.core.database import get_database
@@ -16,8 +18,22 @@ class VersionResponse(BaseModel):
     showUpdateIos: bool = False
 
 
+# The App Store's Wano needs iOS 16.4 or later (Darwin 22.4). An iPhone on an
+# older iOS can't install it, so the update box (which can't be skipped) would
+# lock it out of the app: such phones are never told to update. iPhone apps
+# send "Wano/2.3.41 CFNetwork/1410.0.3 Darwin/22.4.0"; raise this when a build
+# needs a newer iOS.
+IOS_MIN_DARWIN = (22, 4)
+_DARWIN = re.compile(r"\bDarwin/(\d{1,3})\.(\d{1,3})")
+
+
+def ios_too_old(user_agent: str | None) -> bool:
+    m = _DARWIN.search(user_agent or "")
+    return bool(m) and (int(m.group(1)), int(m.group(2))) < IOS_MIN_DARWIN
+
+
 @router.get("/version", response_model=VersionResponse)
-async def get_app_version():
+async def get_app_version(request: Request):
     """Return the current app version from the config collection."""
     db = get_database()
 
@@ -40,6 +56,12 @@ async def get_app_version():
 
     raw_version = doc.get("appVersionNumber")
     normalized_version = raw_version.strip('"') if isinstance(raw_version, str) else str(raw_version)
+
+    if ios_too_old(request.headers.get("user-agent")):
+        return VersionResponse(
+            appVersionNumber="0.0.0", appVersionIos="0.0.0", appVersionAndroid=doc.get("appVersionAndroid"),
+            showReviewAndroid=doc.get("showReviewAndroid", False), showReviewIos=doc.get("showReviewIos", False),
+            showUpdateAndroid=doc.get("showUpdateAndroid", False), showUpdateIos=False)
 
     return VersionResponse(
         appVersionNumber=normalized_version,
@@ -100,7 +122,9 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 # daily round-ups, and the known-abuse picture check (needs PHOTODNA_KEY)
                 "chat_media", "groups_more", "groups_prompt", "groups_roundup", "abuse_hash",
                 # Dec 2026, 2.3.78 (238): groups easier to find and to enjoy
-                "groups_polish")
+                "groups_polish",
+                # 2.3.78 (239): app error reports (message and stack only)
+                "error_reports")
 
 
 @router.get("/features")

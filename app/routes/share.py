@@ -401,9 +401,19 @@ def _store_links(path: str):
 def _in_app(path: Optional[str]) -> str:
     """The path the app is opened at (wano://<path>). Installed apps understand
     v/, u/ and tv/<id>; anything else (the /app page, invite, group and question
-    links) opens the app's home as wano:///app, which every app version sends to
-    Home. (A bare wano:// does nothing when tapped in Facebook's browser on iPhone.)"""
-    return path if path and re.fullmatch(r"(v|u|tv)/[0-9a-f]{24}", path) else "/app"
+    links) opens the app's home as wano://app/app: iPhone (in Facebook's browser
+    too) only follows a wano:// link that has a host, and the app sends this one
+    to Home. (wano:// and wano:///app did nothing when tapped there.)"""
+    if path and re.fullmatch(r"(v|u|tv)/[0-9a-f]{24}", path):
+        return path
+    # 2.3.78 (239) opens these where they belong; older apps ignore the ?part and open Home.
+    m = re.fullmatch(r"g/([a-z0-9]{6,20})", path or "")
+    if m:
+        return f"app/app?g={m.group(1)}"
+    m = re.fullmatch(r"ask/([0-9a-f]{24})", path or "")
+    if m:
+        return f"app/app?ask={m.group(1)}"
+    return "app/app"
 
 
 def _cta(video_id: Optional[str], path: Optional[str] = None) -> str:
@@ -525,6 +535,13 @@ async def open_pixel(request: Request, k: str = "", i: str = "", s: str = "", p:
         pass
     return Response(_GIF, media_type="image/gif",
                     headers={"Cache-Control": "no-store, max-age=0", "X-Content-Type-Options": "nosniff"})
+
+
+def _app_arg(path: Optional[str]) -> str:
+    """Safari's "Open" banner opens the app with this: a wano:// link the app
+    knows (an https invite/group link opened older apps on "Unmatched route")."""
+    scheme = re.sub(r"[^a-z0-9+.-]", "", (settings.APP_SCHEME or "").lower()) or "wano"
+    return f"{scheme}://{_in_app(path)}"
 
 
 def _smart_banner(url: Optional[str]) -> str:
@@ -812,15 +829,21 @@ async def android_asset_links():
 
 # ------------------------------------------------------------------ profiles, Wano TV, app
 
+DEFAULT_OG_IMAGE = "https://wanoafrica.com/images/og-wano.jpg"   # the website's 1200x630 link picture
+
+
 def _simple_page(*, title: str, description: str, image: Optional[str], url: str, path: str,
                  heading: str, sub: str, round_image: bool = False, noindex: bool = True,
                  cache: str = "public, max-age=300") -> Response:
+    # Dec 2026: a page with no picture of its own (invites, Get Wano, groups without a photo)
+    # still gets Wano's link-preview picture, so Facebook and WhatsApp show a picture.
+    share_image = image or DEFAULT_OG_IMAGE
     og = [("og:site_name", "Wano"), ("og:url", url), ("og:title", title), ("og:description", description),
-          ("og:type", "website"), ("og:image", image), ("og:image:secure_url", image)]
+          ("og:type", "website"), ("og:image", share_image), ("og:image:secure_url", share_image)]
     tags = "\n".join(f'<meta property="{k}" content="{_e(v)}">' for k, v in og if v)
     tags += "\n" + "\n".join(f'<meta name="{k}" content="{_e(v)}">' for k, v in (
-        ("twitter:card", "summary_large_image" if image and not round_image else "summary"),
-        ("twitter:title", title), ("twitter:description", description), ("twitter:image", image)) if v)
+        ("twitter:card", "summary_large_image" if share_image and not round_image else "summary"),
+        ("twitter:title", title), ("twitter:description", description), ("twitter:image", share_image)) if v)
     robots = '<meta name="robots" content="noindex, nofollow">' if noindex else ""
     pic = ""
     if image:
@@ -834,7 +857,7 @@ def _simple_page(*, title: str, description: str, image: Optional[str], url: str
 <link rel="canonical" href="{_e(url)}">
 {robots}
 {tags}
-{_smart_banner(url)}
+{_smart_banner(_app_arg(path))}
 <style>{_STYLE}</style></head>
 <body><main style="text-align:center">{pic}
 <h1>{_e(heading)}</h1>
@@ -893,7 +916,7 @@ async def ask_page(rid: str, request: Request, voted: str = ""):
 <meta property="og:site_name" content="Wano"><meta property="og:url" content="{_e(url)}">
 <meta property="og:title" content="{_e(title)}"><meta property="og:description" content="{_e(sub)} Get Wano App to be told when it's filmed.">
 <meta property="og:type" content="website">
-{_smart_banner(url)}
+{_smart_banner(_app_arg(f"ask/{rid}"))}
 <style>{_STYLE}</style></head>
 <body><main style="text-align:center;padding-top:40px">
 <div style="font-weight:900;letter-spacing:2px;color:#F5C542">WANO</div>
@@ -975,7 +998,9 @@ async def group_page(code: str, request: Request):
 <meta property="og:site_name" content="Wano"><meta property="og:url" content="{_e(url)}">
 <meta property="og:title" content="{_e(name)}"><meta property="og:description" content="{_e(size)}. Join on Wano.">
 <meta property="og:type" content="website">
-{_smart_banner(url)}
+<meta property="og:image" content="{_e(_safe_https(g.get("photo")) or DEFAULT_OG_IMAGE)}">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="{_e(_safe_https(g.get("photo")) or DEFAULT_OG_IMAGE)}">
+{_smart_banner(_app_arg(f"g/{code}"))}
 <style>{_STYLE}</style></head>
 <body><main style="text-align:center;padding-top:28px">
 <div style="font-weight:900;letter-spacing:2px;color:#F5C542">WANO</div>

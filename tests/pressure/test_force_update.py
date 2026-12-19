@@ -92,3 +92,17 @@ async def test_FU8_quoted_legacy_value_reads_clean(client, db):
     _, ah = await _admin(db)
     await db.config.insert_one({"appVersionNumber": '"2.1.1"'})
     assert (await client.get(A, headers=ah)).json()["all"] == "2.1.1"
+
+
+async def test_FU9_iphones_too_old_for_the_store_version_are_never_told_to_update(client, db):
+    await db.config.insert_one({"appVersionNumber": "2.1.1", "appVersionIos": "2.3.74", "appVersionAndroid": "2.3.72",
+                                "showUpdateIos": True})
+    old = {"user-agent": "Wano/2.3.41 CFNetwork/1335.0.3 Darwin/21.6.0"}       # iOS 15.6
+    v = (await client.get(V, headers=old)).json()
+    assert v["appVersionIos"] == "0.0.0" and v["appVersionNumber"] == "0.0.0" and v["showUpdateIos"] is False
+    assert v["appVersionAndroid"] == "2.3.72"
+    for ua in ("Wano/2.3.41 CFNetwork/1410.0.3 Darwin/22.4.0",                  # iOS 16.4
+               "Wano/2.3.41 CFNetwork/1568.100.1 Darwin/24.0.0",                # iOS 18
+               "okhttp/4.12.0", ""):
+        v = (await client.get(V, headers={"user-agent": ua})).json()
+        assert v["appVersionIos"] == "2.3.74" and v["appVersionNumber"] == "2.1.1", ua

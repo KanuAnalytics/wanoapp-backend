@@ -100,8 +100,9 @@ async def test_ff6_invite_page_names_only_16_plus(client, db):
     pa = await client.get(f"/invite/{a}", headers={"user-agent": "Mozilla/5.0 (Linux; Android 14)"})
     assert "Grace Adult invited you" in pa.text and "wano_invite" in pa.text
     # Dec 2026: "Open it" opens the app's home (apps had no screen for invite/... and showed "Unmatched route")
-    assert "intent:///app#Intent" in pa.text and "intent://invite/" not in pa.text
+    assert "intent://app/app#Intent" in pa.text and "intent://invite/" not in pa.text
     pi = await client.get(f"/invite/{a}", headers={"user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Mobile/15E148"})
-    assert 'href="wano:///app"' in pi.text and "wano://invite" not in pi.text and "ct=share_" in pi.text
+    assert 'href="wano://app/app"' in pi.text and "wano://invite" not in pi.text and "ct=share_" in pi.text
+    assert '<meta property="og:image" content="https://wanoafrica.com/images/og-wano.jpg">' in pi.text
     pt = await client.get(f"/invite/{t}")
     assert "Teen Name" not in pt.text and "You&#x27;re invited" in pt.text or "You're invited" in pt.text
