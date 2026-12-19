@@ -398,6 +398,13 @@ def _store_links(path: str):
     return ios, android
 
 
+def _in_app(path: Optional[str]) -> str:
+    """The path the app is opened at (wano://<path>). Installed apps understand
+    v/, u/ and tv/<id>; anything else (invite, group and question links) opens
+    the app's home (wano://, as the /app page does) instead of "Unmatched route"."""
+    return path if path and re.fullmatch(r"(v|u|tv)/[0-9a-f]{24}", path) else ""
+
+
 def _cta(video_id: Optional[str], path: Optional[str] = None) -> str:
     """The buttons under a shared post. Someone without Wano mustn't hit a
     dead "Open in Wano" first: on Android one button opens the app if it's
@@ -411,16 +418,16 @@ def _cta(video_id: Optional[str], path: Optional[str] = None) -> str:
     if plat == "android" and android and scheme:
         pkg = (parse_qs(urlparse(android).query).get("id") or [""])[0]
         pkg = re.sub(r"[^A-Za-z0-9._]", "", pkg)
-        intent = (f"intent://{path}#Intent;scheme={scheme};" + (f"package={pkg};" if pkg else "")
+        intent = (f"intent://{_in_app(path)}#Intent;scheme={scheme};" + (f"package={pkg};" if pkg else "")
                   + f"S.browser_fallback_url={quote(android, safe='')};end")
         links.append(f'<a class="primary" href="{_e(intent)}">Watch on Wano · free</a>')
     elif plat == "ios" and ios:
         links.append(f'<a class="primary" href="{_e(ios)}">Get Wano · free</a>')
         if scheme:
-            links.append(f'<a href="{_e(f"{scheme}://{path}")}">I have Wano: open it</a>')
+            links.append(f'<a href="{_e(f"{scheme}://{_in_app(path)}")}">I have Wano: open it</a>')
     else:
         if scheme:
-            links.append(f'<a class="primary" href="{_e(f"{scheme}://{path}")}">Open in Wano</a>')
+            links.append(f'<a class="primary" href="{_e(f"{scheme}://{_in_app(path)}")}">Open in Wano</a>')
         if ios:
             links.append(f'<a href="{_e(ios)}">App Store</a>')
         if android:
