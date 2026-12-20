@@ -101,6 +101,15 @@ class AppVersionIn(BaseModel):
     version: Optional[str] = Field(default=None, max_length=20)
 
 
+@router.get("/photodna/check")
+async def photodna_check(admin: str = Depends(require_admin)):
+    """Is the PhotoDNA photo check set up? Key set, Microsoft's library loads and
+    makes a hash, and Microsoft's published test hash comes back as a match."""
+    from app.services import abuse_hash
+    await abuse_hash.refresh(get_database())
+    return await abuse_hash.self_test()
+
+
 @router.get("/app-version")
 async def get_app_version(admin: str = Depends(require_admin)):
     return await app_version.current(get_database())

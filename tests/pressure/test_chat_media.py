@@ -268,6 +268,7 @@ async def test_D3_nudity_and_hourly_cap(client, db, store, fake, monkeypatch):  
 async def test_D4_known_abuse_picture_refused_and_account_locked(client, db, store, fake, monkeypatch):  # noqa: F811
     await _switch(db, **ON, abuse_hash=True)
     monkeypatch.setenv("PHOTODNA_KEY", "test")
+    monkeypatch.setattr(abuse_hash, "library_ok", lambda: True)
     calls = {"n": 0}
 
     async def match(data):
@@ -288,6 +289,7 @@ async def test_D4_known_abuse_picture_refused_and_account_locked(client, db, sto
 async def test_D5_abuse_service_down_fails_closed(client, db, store, fake, monkeypatch):  # noqa: F811
     await _switch(db, **ON, abuse_hash=True)
     monkeypatch.setenv("PHOTODNA_KEY", "test")
+    monkeypatch.setattr(abuse_hash, "library_ok", lambda: True)
 
     async def down(data):
         return None
