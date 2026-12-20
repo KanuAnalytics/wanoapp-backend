@@ -124,7 +124,8 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 # Dec 2026, 2.3.78 (238): groups easier to find and to enjoy
                 "groups_polish",
                 # 2.3.78 (239): app error reports (message and stack only)
-                "error_reports")
+                "error_reports",
+                "tv_redesign")
 
 
 @router.get("/features")
