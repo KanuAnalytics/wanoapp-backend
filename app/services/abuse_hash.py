@@ -122,9 +122,16 @@ def _is_match(body: Any) -> Optional[bool]:
             return None
     else:
         return None
-    seen = [i.get("IsMatch") for i in items if isinstance(i, dict)]
+    rows = [i for i in items if isinstance(i, dict)]
+    seen = [i.get("IsMatch") for i in rows]
     if not seen or not all(isinstance(x, bool) for x in seen):
         return None
+    # Each answer carries Status (3000 = OK). Any other status means that hash
+    # wasn't really checked: not understood, so the photo is refused (fail closed).
+    for i in rows:
+        code = (i.get("Status") or {}).get("Code") if isinstance(i.get("Status"), dict) else None
+        if i.get("Status") is not None and code != 3000:
+            return None
     return any(seen)
 
 

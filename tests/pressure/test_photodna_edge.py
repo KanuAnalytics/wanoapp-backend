@@ -80,7 +80,13 @@ async def test_PD3_answers_read_and_unknown_fails_closed(gen, monkeypatch):
     cases = [([{"IsMatch": True}], True), ({"IsMatch": False}, False),
              ({"MatchResults": [{"IsMatch": False}, {"IsMatch": True}]}, True),
              ({"Status": {"Code": 3000}}, None), ([], None), ("x", None), (None, None),
-             ([{"IsMatch": "yes"}], None)]
+             ([{"IsMatch": "yes"}], None),
+             # the live answer's shape (Admin check, 19 Dec)
+             ({"MatchResults": [{"IsMatch": False, "Status": {"Code": 3000, "Description": "OK"}}], "TrackingId": "t"}, False),
+             ({"MatchResults": [{"IsMatch": True, "Status": {"Code": 3000}}]}, True),
+             # an error for that hash: refused, never "not a match"
+             ({"MatchResults": [{"IsMatch": False, "Status": {"Code": 3208, "Description": "Invalid hash"}}]}, None),
+             ([{"IsMatch": False, "Status": "bad"}], None)]
     for body, want in cases:
         async def send(hashes, body=body):
             return 200, body
