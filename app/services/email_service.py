@@ -66,7 +66,9 @@ class EmailService:
             logger.warning("SendGrid not configured. Using OTP above for testing.")
             return True, otp_code
 
-        subject = "Your WanoApp verification code"
+        # Code first, so it shows in the phone notification even when Gmail
+        # files the email under Updates or Promotions.
+        subject = f"{otp_code} is your Wano verification code"
         html_content = f"""
         <html>
             <body style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
@@ -113,7 +115,7 @@ class EmailService:
             # Return True to avoid blocking flows in non-email environments
             return True, otp_code
 
-        subject = "Your WanoApp password reset code"
+        subject = f"{otp_code} is your Wano password reset code"
         html_content = f"""
         <html>
             <body style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
