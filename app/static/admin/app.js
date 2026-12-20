@@ -166,6 +166,7 @@ const ACTION_TEXT = { none: "Nothing (just the message)", quick_post: "Make a qu
   challenges: "Challenges (app 2.3.60+)", challenge: "One challenge (app 2.3.60+)",
   show_me: "Show me (app 2.3.76+)", find_friends: "Find friends (app 2.3.76+)", groups: "Groups (app 2.3.76+)" };
 const FEATURES = {
+  music_plus: ["Music: preview, best part, artist credit (app 2.3.80+)", "In the sound list people hear a song before using it, pick which part plays (it starts at the chorus when Music library has it), and songs show the artist with a link to their Wano profile and streaming links. Credit artists in Music library first."],
   music_import: ["Music imports", "Admins can add M4A music and matching WebP covers. Existing tracks are never replaced. A post with a taken-down song is refused; a song the server can't find posts without music."],
   points: ["Wano points", "Creators earn points for real views on their posts."],
   boost: ["Boost", "Creators spend points to show a post to more people. Needs Wano points."],
@@ -2689,7 +2690,61 @@ RENDER.music = async function(main) {
   });
   main.replaceChildren(...head('Music library', `${library.songs.length} tracks. Imports add full audio and matching album artwork to the existing music library.`),
     !switches.music_import ? el('div',{class:'warn',text:'Music imports is off. Turn it on in Feature switches to import.'}) : null,
-    el('div',{class:'card'}, selected, status, upload), preview, results);
+    el('div',{class:'card'}, selected, status, upload), preview, results, musicCredits(library.songs));
+};
+
+// Artist credit: the artist's name, their Wano account, where to stream the
+// song, and where its chorus starts (the app starts the song there).
+const CREDIT_SITES = [['spotify','Spotify'],['apple_music','Apple Music'],['audiomack','Audiomack'],['boomplay','Boomplay'],['youtube','YouTube'],['instagram','Instagram']];
+const mmss = (sec) => sec ? `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}` : '';
+const parseMmss = (text) => {
+  const t = String(text || '').trim();
+  if (!t) return null;
+  const m = t.match(/^(\d{1,2}):(\d{1,2})$/) || t.match(/^()(\d{1,3})$/);
+  if (!m) throw new Error('Chorus start: use minutes:seconds, like 0:45');
+  return (Number(m[1] || 0) * 60) + Number(m[2]);
+};
+function musicCredits(songs) {
+  const box = el('div', {id:'music-credits'});
+  const search = el('input', {type:'search', placeholder:'Find a song or artist', id:'music-credit-search'});
+  const list = el('div');
+  const form = el('div');
+  const show = () => {
+    const q = search.value.trim().toLowerCase();
+    const rows = songs.filter(s => !q || `${s.title} ${s.artist || ''} ${s.artist_username || ''}`.toLowerCase().includes(q)).slice(0, 60);
+    list.replaceChildren(el('table', {}, el('thead', {}, el('tr', {}, el('th',{text:'Song'}), el('th',{text:'Artist'}), el('th',{text:'Wano account'}), el('th',{text:'Chorus'}), el('th',{text:''}))),
+      el('tbody', {}, ...rows.map(s => el('tr', {},
+        el('td', {text:s.title}), el('td', {text:s.artist || '—'}),
+        el('td', {text:s.artist_username ? '@' + s.artist_username : '—'}), el('td', {text:mmss(s.hook_sec) || '—'}),
+        el('td', {}, el('button', {class:'btn small', text:'Credit', onclick: () => edit(s)})))))));
+  };
+  const edit = (song) => {
+    const artist = el('input', {type:'text', maxlength:80, value:song.artist || '', placeholder:'Artist name as it should show'});
+    const user = el('input', {type:'text', maxlength:40, value:song.artist_username || '', placeholder:'Their Wano username, without @ (optional)'});
+    const hook = el('input', {type:'text', maxlength:6, value:mmss(song.hook_sec), placeholder:'Chorus starts at, e.g. 0:45 (optional)'});
+    const links = Object.fromEntries(CREDIT_SITES.map(([k, label]) => [k, el('input', {type:'url', maxlength:300, value:(song.artist_links || {})[k] || '', placeholder:label + ' link (https://…)'})]));
+    const save = el('button', {class:'btn', text:'Save credit', onclick: async () => {
+      try {
+        const body = {artist: artist.value, artist_username: user.value.trim().replace(/^@/, ''), hook_sec: parseMmss(hook.value),
+                      artist_links: Object.fromEntries(Object.entries(links).map(([k, i]) => [k, i.value.trim()]))};
+        save.disabled = true;
+        const out = await api('PUT', `/admin/music/songs/${encodeURIComponent(song.id)}/credit`, body);
+        Object.assign(song, out, {artist_links: out.artist_links});
+        toast(`Saved credit for ${song.title}`);
+        form.replaceChildren(); show();
+      } catch (e) { toast(e.message, true); }
+      finally { save.disabled = false; }
+    }});
+    form.replaceChildren(el('div', {class:'card'}, el('h3', {text:`Credit: ${song.title}`}),
+      el('p', {class:'muted', text:'Shown on the song in the app: the artist, a link to their Wano profile, and where to stream it. Only songs the artist has agreed Wano can use.'}),
+      artist, user, hook, ...CREDIT_SITES.map(([k]) => links[k]),
+      el('div', {}, save, el('button', {class:'btn ghost', text:'Cancel', onclick: () => form.replaceChildren()}))));
+    form.scrollIntoView({behavior:'smooth'});
+  };
+  search.addEventListener('input', show);
+  show();
+  box.append(el('h2', {text:'Artist credit'}), el('p', {class:'muted', text:'Give each song its artist: their Wano account and streaming links show on the song, and the app starts the song at the chorus.'}), search, form, list);
+  return box;
 };
 
 // ------------------------------------------------------------ start

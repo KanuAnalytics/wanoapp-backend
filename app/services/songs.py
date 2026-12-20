@@ -124,7 +124,57 @@ def song_out(doc: dict) -> dict:
         "genres": song_genres(doc),
         "moods": song_moods(doc),
         "ai_generated": doc.get("ai_generated") is True,
+        # Artist credit (Admin > Music library): their Wano profile, where to
+        # stream the song, and where its catchiest part starts.
+        "artist_username": doc.get("artist_username") or None,
+        "artist_links": artist_links(doc.get("artist_links")),
+        "hook_sec": hook_sec(doc.get("hook_sec"), seconds),
     }
+
+
+# Where people can stream an artist's music. Only these sites, https only.
+LINK_SITES = {
+    "spotify": ("open.spotify.com", "spotify.link"),
+    "apple_music": ("music.apple.com",),
+    "audiomack": ("audiomack.com",),
+    "boomplay": ("boomplay.com", "www.boomplay.com", "boomplay.page.link"),
+    "youtube": ("youtube.com", "www.youtube.com", "music.youtube.com", "youtu.be"),
+    "instagram": ("instagram.com", "www.instagram.com"),
+}
+
+
+def clean_link(site: str, url) -> "Optional[str]":
+    from urllib.parse import urlparse
+    if not isinstance(url, str) or len(url) > 300:
+        return None
+    url = url.strip()
+    p = urlparse(url)
+    if p.scheme != "https" or p.username or p.password or p.port:
+        return None
+    return url if (p.hostname or "").lower() in LINK_SITES.get(site, ()) else None
+
+
+def artist_links(raw) -> dict:
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for site in LINK_SITES:
+        url = clean_link(site, raw.get(site))
+        if url:
+            out[site] = url
+    return out
+
+
+def hook_sec(value, length=None) -> "Optional[float]":
+    """Seconds where the song's best part starts, inside the song, or None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    v = float(value)
+    if not math.isfinite(v) or v <= 0:
+        return None
+    if length and v >= length:
+        return None
+    return round(v, 1)
 
 
 def _active_songs_query(extra: Optional[dict] = None) -> dict:
@@ -223,6 +273,8 @@ def post_sound(song: Optional[dict]) -> Optional[dict]:
         "title": (song.get("title") or "").strip(),
         "uri": song.get("uri"),
         "artist": song.get("artist") or None,
+        # The credited artist's Wano username, so the post can link to them.
+        "artist_username": song.get("artist_username") or None,
     }
 
 

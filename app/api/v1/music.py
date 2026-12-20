@@ -4,7 +4,9 @@ Music endpoints
 app/api/v1/music.py
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from bson import ObjectId
 import logging
 
@@ -43,7 +45,55 @@ async def get_songs():
     import hashlib
     import json
     version = hashlib.sha256(json.dumps([songs, genres], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:24]
-    return {"songs": songs, "genres": genres, "moods": MOODS, "catalog_version": version}
+    # Counts change all day, so they sit outside the catalog (and its version).
+    return {"songs": songs, "genres": genres, "moods": MOODS, "catalog_version": version,
+            "uses": await sound_uses()}
+
+
+@router.get("/songs/{song_id}/preview")
+async def song_preview(song_id: str, part: str = Query("chorus", pattern="^(chorus|start)$"),
+                       current_user: str = Depends(get_current_active_user)):
+    """A light 15-second preview of a library song for the sound list (music_plus).
+    part=chorus starts at the song's chorus when Admin set one, else at 0:00.
+    Only these two starts exist, so previews can't be used to fill storage."""
+    from app.services import features, music_cut
+    from app.services.songs import duration_to_seconds, hook_sec
+    db = get_database()
+    if not (await features.current(db)).get("music_plus"):
+        raise HTTPException(status_code=404, detail="Not available")
+    song = await db.songs.find_one({"id": _song_id(song_id), "is_active": {"$ne": False}, "uri": {"$ne": None}})
+    if not song:
+        raise HTTPException(status_code=404, detail="Song not found")
+    length = duration_to_seconds(song.get("duration_sec")) or duration_to_seconds(song.get("duration"))
+    start = (hook_sec(song.get("hook_sec"), length) or 0.0) if part == "chorus" else 0.0
+    url = await music_cut.preview(song["uri"], start)
+    if not url:
+        raise HTTPException(status_code=503, detail="Preview not ready; play the song instead")
+    return {"url": url, "start": start, "seconds": music_cut.PREVIEW_SECONDS}
+
+
+# How many public posts use each sound, counted at most every 15 minutes.
+_USES_TTL = 900
+_uses_cache: dict = {"at": None, "data": {}}
+
+
+async def sound_uses() -> dict:
+    now = datetime.utcnow()
+    at = _uses_cache["at"]
+    if at and (now - at).total_seconds() < _USES_TTL:
+        return _uses_cache["data"]
+    db = get_database()
+    try:
+        rows = await db.videos.aggregate([
+            {"$match": {**_visible_posts(), "sound.id": {"$type": "string"}}},
+            {"$group": {"_id": "$sound.id", "n": {"$sum": 1}}},
+        ], maxTimeMS=5000).to_list(None)
+        data = {str(r["_id"]): int(r["n"]) for r in rows if r.get("_id")}
+    except Exception:
+        logger.exception("Counting sound uses failed; the list shows no counts")
+        data = _uses_cache["data"]
+    _uses_cache.update(at=now, data=data)
+    return data
 
 
 @router.get("/favorites")
@@ -109,7 +159,30 @@ def _with_visible_creator(query):
 
 def _sound_metadata(song, *, available=True):
     data = song_out(song)
-    return {k: data[k] for k in ("id", "title", "artist", "uri", "cover_url", "duration", "duration_sec", "genres", "moods", "ai_generated")} | {"available": available, **({"uri": None} if not available else {})}
+    return {k: data[k] for k in ("id", "title", "artist", "uri", "cover_url", "duration", "duration_sec", "genres", "moods", "ai_generated",
+                                 "artist_username", "artist_links", "hook_sec")} | {"available": available, **({"uri": None} if not available else {})}
+
+
+async def _artist_profile(db, username, user_id=None) -> Optional[dict]:
+    """The artist's Wano account for a credited song: only an active, public-safe one.
+    Found by account id first, so it survives the artist changing their username."""
+    if not username and not user_id:
+        return None
+    fields = {"username": 1, "display_name": 1, "profile_picture": 1, "date_of_birth": 1, "verified": 1}
+    u = None
+    if isinstance(user_id, ObjectId):
+        u = await db.users.find_one({"_id": user_id, "is_active": {"$ne": False}}, fields)
+    elif username:
+        u = await db.users.find_one({"username": username, "is_active": {"$ne": False}}, fields)
+    if not u:
+        return None
+    from app.services import home_ground
+    years = home_ground.age_of(u.get("date_of_birth"))
+    if years is not None and years < 16:
+        # Public pages never show an under-16's name or face.
+        return None
+    return {"id": str(u["_id"]), "username": u.get("username"), "display_name": u.get("display_name"),
+            "profile_picture": u.get("profile_picture"), "verified": u.get("verified") is True}
 
 
 @router.get("/trending")
@@ -208,5 +281,10 @@ async def sound_posts(
                                   "display_name": u.get("display_name"), "profile_picture": u.get("profile_picture")}})
     total_posts = (page.get("posts") or [{"value": 0}])[0]["value"]
     total_creators = (page.get("creators") or [{"value": 0}])[0]["value"]
+    if sound and (sound.get("artist_username") or (catalog_song or {}).get("artist_user_id")):
+        sound["artist_profile"] = await _artist_profile(db, sound.get("artist_username"),
+                                                        (catalog_song or {}).get("artist_user_id"))
+        if sound["artist_profile"]:
+            sound["artist_username"] = sound["artist_profile"]["username"]
     return {"sound": sound, "items": items, "stats": {"posts": total_posts, "creators": total_creators},
             "has_more": skip + len(items) < total_posts}

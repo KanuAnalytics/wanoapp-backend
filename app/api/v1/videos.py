@@ -175,6 +175,9 @@ class StitchAudio(BaseModel):
     uri: str
     # The song's id from GET /music/songs, so the post can show its name.
     id: Optional[str] = None
+    # Seconds into the song where the music starts (the part the creator
+    # picked). None or 0 = from the beginning, as before.
+    start: Optional[float] = Field(None, ge=0, le=900)
 
 class VideoStitch(BaseModel):
     videoUrls: List[StitchClip] = Field(..., min_length=1, max_length=MAX_CLIPS)
@@ -486,6 +489,7 @@ async def _create_stitch_job(input: VideoStitch, current_user: str, sound, sched
         keep_original_sound=input.keepOriginalSound,
         video_volume=input.videoVolume,
         music_volume=input.musicVolume,
+        music_start=(getattr(input.audio, "start", None) or 0.0) if input.audio else 0.0,
         post={
             "title": clean_title(input.title),
             "description": input.description,

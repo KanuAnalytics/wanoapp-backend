@@ -29,6 +29,7 @@ from app.services.upload_DO import (
 from app.services.songs import load_json_songs
 from app.services.video_posts import DEFAULT_THUMBNAIL, create_video_post, stream_uid_exact_query
 
+from app.services import music_cut
 logger = logging.getLogger(__name__)
 
 STATUS_WAITING = "waiting"
@@ -75,6 +76,10 @@ def validate_clip_url(url: str) -> str:
     return parts[0]
 
 
+# Folders on our storage that hold music (library imports, older songs).
+MUSIC_FOLDERS = ("songs/", "audio/", "music/")
+
+
 async def validate_audio_uri(db, uri: str) -> None:
     """Music must be on our Spaces CDN, or be the uri of a song in the library."""
     parsed = urlparse(uri or "")
@@ -86,9 +91,17 @@ async def validate_audio_uri(db, uri: str) -> None:
         return
     if await db.songs.find_one({"uri": uri}, {"_id": 1}):
         raise StitchValidationError("This sound is no longer available")
+    # Our own storage also holds private things (voice notes, chat photos,
+    # Wano TV films, evidence). Only the music folders count as music, so a
+    # voice note someone received can't become the sound of a public post.
     cdn_prefix = settings.DO_SPACES_CDN_URL.rstrip("/") + "/"
     if uri.startswith(cdn_prefix):
-        return
+        rest = uri[len(cdn_prefix):].split("?", 1)[0]
+        bucket = settings.DO_SPACES_BUCKET_NAME.strip("/") + "/"
+        if rest.startswith(bucket):
+            rest = rest[len(bucket):]
+        if ".." not in rest and "%" not in rest and rest.startswith(MUSIC_FOLDERS):
+            return
     if any(s.get("uri") == uri for s in load_json_songs()):
         return
     raise StitchValidationError("Audio must be a song from the library")
@@ -134,6 +147,7 @@ async def create_stitch_job(
     post: dict,
     video_volume: float = 1.0,
     music_volume: float = 1.0,
+    music_start: float = 0.0,
 ) -> str:
     """
     clips: [{"url", "start", "end"}] in playback order; end=None means to the end of the clip.
@@ -172,6 +186,7 @@ async def create_stitch_job(
         "keep_original_sound": keep_original_sound,
         "video_volume": video_volume,
         "music_volume": music_volume,
+        "music_start": music_cut.clean_start(music_start) if audio_url else 0.0,
         "post": post,
         "error": None,
         "result": None,
@@ -323,7 +338,10 @@ async def _start_if_all_ready(job_id: ObjectId) -> None:
 async def _run_job(job: dict) -> None:
     db = get_database()
     try:
-        stitched = await asyncio.to_thread(_invoke_edit_video_lambda, _build_lambda_payload(job))
+        # The part of the song the creator picked: the server cuts the song
+        # there first, since the editor always plays music from its start.
+        music_url = await music_cut.from_start(job.get("audio_url"), job.get("music_start"))
+        stitched = await asyncio.to_thread(_invoke_edit_video_lambda, _build_lambda_payload(job, music_url))
         video_id = await _create_post(job, stitched)
         await db.pending_videos.update_one(
             {"_id": job["_id"]},
@@ -345,7 +363,7 @@ async def _run_job(job: dict) -> None:
         )
 
 
-def _build_lambda_payload(job: dict) -> dict:
+def _build_lambda_payload(job: dict, music_url: Optional[str] = None) -> dict:
     video_urls = []
     for clip in job["clips"]:
         item = {"url": clip["url"], "start": clip["start"]}
@@ -360,7 +378,7 @@ def _build_lambda_payload(job: dict) -> dict:
         "videoVolume": job.get("video_volume", 1.0),
     }
     if job.get("audio_url"):
-        payload["audio"] = {"uri": job["audio_url"]}
+        payload["audio"] = {"uri": music_url or job["audio_url"]}
         payload["keepOriginalSound"] = bool(job.get("keep_original_sound"))
         payload["musicVolume"] = job.get("music_volume", 1.0)
     return payload
