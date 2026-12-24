@@ -79,6 +79,10 @@ class FeedVideo(BaseModel):
     views_last_hour: Optional[int] = None
     # Posts: writing (post_writing switch): {"lines": [...], "card": "green", "language": "Luganda"}.
     writing: Optional[dict] = None
+    # 2.3.82 ("promote"): a business paid to show this post. {"name", "promo_id",
+    # "business_id"}; the app shows "Sponsored · name" and "Not interested".
+    # Only sent to apps that ask with sponsored=1.
+    sponsor: Optional[dict] = None
 
 
 def _count(value) -> int:
@@ -94,6 +98,11 @@ def _text(value) -> Optional[str]:
     if value is None:
         return None
     return value if isinstance(value, str) else str(value)
+
+
+def promote_label(p: dict) -> dict:
+    from app.services import promote
+    return promote.label_for(p)
 
 
 def _feed_video(video: dict, **fields) -> FeedVideo:
@@ -725,10 +734,14 @@ async def get_feed_v2(
     limit: int = Query(20, ge=1, le=50),
     next_recomm_id: Optional[str] = None,
     video_id: Optional[str] = None,
+    sponsored: bool = False,
     x_device_id: Optional[str] = Header(None, alias="X-Device-Id"),
     response: Response = None,
 ):
-    """For You feed. See app/services/for_you.py for how a page is put together."""
+    """For You feed. See app/services/for_you.py for how a page is put together.
+
+    sponsored=1 (2.3.82+): this app shows the "Sponsored" label, so it may get a
+    promoted post (app/services/promote.py decides who and how often)."""
     import asyncio
     import time as _time
     t0 = _time.perf_counter()
@@ -754,7 +767,8 @@ async def get_feed_v2(
             return {}
         return await db.users.find_one(
             {"_id": ObjectId(current_user)},
-            {"liked_videos": 1, "bookmarked_videos": 1, "following": 1, "localization": 1},
+            {"liked_videos": 1, "bookmarked_videos": 1, "following": 1, "localization": 1,
+             "created_at": 1, "date_of_birth": 1, "home_ground": 1, "promo_hidden": 1, "is_active": 1, "is_banned": 1},
         ) or {}
 
     # The page and the viewer's likes/follows at the same time.
@@ -767,6 +781,14 @@ async def get_feed_v2(
     )
     t_build = _time.perf_counter()
     items = ([{"id": str(featured["_id"]), "source": "featured"}] if featured else []) + page.items
+    if sponsored and current_user and len(items) >= 2:
+        from app.services import promote
+        promo = await promote.pick(db, viewer, user_doc, {items[0]["id"]} if featured else set())
+        if promo:
+            # Already on the page by itself: it's shown once, as the sponsored one.
+            items = [it for it in items if it["id"] != str(promo["video_id"])]
+            # Never the first post on a page: always after at least two real ones.
+            items.insert(min(2, len(items)), {"id": str(promo["video_id"]), "source": "sponsored", "promo": promo})
     if not items:
         return []
     liked_video_ids = set(str(v) for v in user_doc.get("liked_videos", []))
@@ -821,11 +843,17 @@ async def get_feed_v2(
             recomm_id=page.recomm_id,
             source=it.get("source"),
             variant=page.variant,
-            why=feed_extras.why(it.get("source"), video.get("country") if isinstance(video.get("country"), str) else None,
-                                viewer_country if isinstance(viewer_country, str) else None) if why_on else None,
-            nudge_ok=feed_extras.nudge_ok(video.get("_creator_check"), str(video.get("creator_id")), current_user,
-                                          following_ids) if nudge_on else False,
+            why=(f"Sponsored · {it['promo'].get('business') or 'a business'}" if it.get("promo") else
+                 feed_extras.why(it.get("source"), video.get("country") if isinstance(video.get("country"), str) else None,
+                                 viewer_country if isinstance(viewer_country, str) else None) if why_on else None),
+            nudge_ok=False if it.get("promo") else (
+                feed_extras.nudge_ok(video.get("_creator_check"), str(video.get("creator_id")), current_user,
+                                     following_ids) if nudge_on else False),
+            sponsor=promote_label(it["promo"]) if it.get("promo") else None,
         ))
+        if it.get("promo"):
+            from app.services import promote
+            await promote.count_reach(db, viewer, it["promo"])
         served.append(it)
         if len(videos) >= limit:
             break

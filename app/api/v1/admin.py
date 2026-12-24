@@ -707,7 +707,13 @@ async def all_challenges(admin: str = Depends(require_admin)):
     db = get_database()
     now = challenges_svc._utcnow()
     docs = await db.challenges.find({}).sort("starts_at", -1).limit(100).to_list(100)
-    return [challenges_svc.public(d, now) for d in docs]
+    out = []
+    for d in docs:
+        row = challenges_svc.public(d, now)
+        if isinstance(d.get("sponsor"), dict):
+            row["sponsor"] = d["sponsor"]       # all fields, for the editor
+        out.append(row)
+    return out
 
 
 @router.post("/challenges/{challenge_id}/end")

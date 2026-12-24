@@ -18,6 +18,7 @@ from bson import ObjectId
 from app.services.creators import _showable
 
 MAX_DAYS = 14
+SPONSOR_SWITCH = "challenge_sponsor"
 TOP = 3
 FINISH_DELAY = timedelta(hours=1)
 SCAN = 5000
@@ -53,6 +54,52 @@ def public(ch: dict, now: datetime) -> dict:
         out.update({"cover": look.get("cover"), "cover_small": look.get("cover_small"),
                     "cover_alt": look.get("alt") or "", "example_video": look.get("example_video"),
                     "sound_id": look.get("sound_id"), "discover": bool(look.get("discover"))})
+    return out
+
+
+def clean_sponsor(body: dict) -> dict:
+    """Sponsored challenges: a brand name, its logo, the prize in plain words and who pays it.
+    Betting, loans, crypto and adult brands are never accepted (staff decide; the words are checked too)."""
+    from fastapi import HTTPException
+    bad = re.compile(r"(?:bet(?:s|ting)?|casino|\bodds|\bloans?|crypto|bitcoin|forex|xxx)\b", re.I)
+    name = " ".join(str(body.get("name") or "").split())
+    prize = " ".join(str(body.get("prize") or "").split())
+    terms = " ".join(str(body.get("terms") or "").split())
+    if bad.search(f"{name} {prize} {terms}"):
+        raise HTTPException(status_code=422, detail="Wano doesn't run challenges for betting, loans, crypto or adult brands")
+    logo = body.get("logo")
+    if logo is not None and not (isinstance(logo, str) and logo.startswith("https://")):
+        raise HTTPException(status_code=422, detail="The logo must be an https link")
+    countries = []
+    for c in body.get("countries") or []:
+        if not (isinstance(c, str) and len(c) == 2 and c.isalpha()):
+            raise HTTPException(status_code=422, detail="Countries are two-letter codes, like UG")
+        countries.append(c.upper())
+    return {"name": name, "logo": logo, "prize": prize, "terms": terms, "countries": sorted(set(countries)),
+            "adults_only": bool(body.get("adults_only"))}
+
+
+def sponsor_visible(ch: dict, viewer) -> bool:
+    """A sponsored challenge only shows in its countries, and an adults-only one only to known adults."""
+    sp = ch.get("sponsor")
+    if not isinstance(sp, dict):
+        return True
+    if sp.get("adults_only"):
+        from app.services import flyers
+        if not viewer or not flyers.known_adult(viewer):
+            return False
+    if sp.get("countries"):
+        c = ((viewer or {}).get("localization") or {}).get("country")
+        if not isinstance(c, str) or c.upper() not in sp["countries"]:
+            return False
+    return True
+
+
+def with_sponsor(out: dict, ch: dict) -> dict:
+    sp = ch.get("sponsor")
+    if isinstance(sp, dict):
+        out["sponsor"] = {"name": sp.get("name"), "logo": sp.get("logo"), "prize": sp.get("prize"),
+                          "terms": sp.get("terms")}
     return out
 
 

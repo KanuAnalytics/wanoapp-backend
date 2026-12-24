@@ -133,7 +133,7 @@ $("logout").addEventListener("click", () => logout());
 
 const PAGES = [
   ["overview", "Overview"], ["payouts", "Payouts"], ["pool", "Cash pool"], ["creators", "Creators"], ["paidcreators", "Paid creators"], ["political", "Political posts"],
-  ["kampala", "Kampala growth"], ["whatsapp", "WhatsApp"], ["moderation", "Reported posts"], ["messagereports", "Reported messages"], ["quickreports", "Reported quick posts"], ["commentreports", "Reported comments"], ["safety", "Safety record"], ["mod", "Moderation"], ["staff", "Staff"], ["team", "Wano Team"], ["whatsnew", "What's new"], ["groups", "Groups"], ["hirejobs", "Hire jobs"], ["challenges", "Challenges"], ["picks", "Wano Picks"], ["studio", "Studio"], ["music", "Music library"], ["cities", "Cities"], ["categories", "Categories"], ["films", "Film submissions"], ["tvtitles", "Wano TV titles"], ["tvnumbers", "Wano TV numbers"], ["tvstrip", "Wano TV strip"], ["siteenq", "Website enquiries"], ["sitemail", "Mailing list"], ["sitedel", "Account deletion"], ["flyers", "Local flyers"], ["places", "Places"], ["failedups", "Failed uploads"], ["switches", "Feature switches"], ["updates", "Force update"], ["speed", "Speed"], ["storage", "Video storage"], ["log", "Activity log"],
+  ["kampala", "Kampala growth"], ["whatsapp", "WhatsApp"], ["moderation", "Reported posts"], ["messagereports", "Reported messages"], ["quickreports", "Reported quick posts"], ["commentreports", "Reported comments"], ["safety", "Safety record"], ["mod", "Moderation"], ["staff", "Staff"], ["team", "Wano Team"], ["whatsnew", "What's new"], ["groups", "Groups"], ["hirejobs", "Hire jobs"], ["business", "Business & Promote"], ["challenges", "Challenges"], ["picks", "Wano Picks"], ["studio", "Studio"], ["music", "Music library"], ["cities", "Cities"], ["categories", "Categories"], ["films", "Film submissions"], ["tvtitles", "Wano TV titles"], ["tvnumbers", "Wano TV numbers"], ["tvstrip", "Wano TV strip"], ["siteenq", "Website enquiries"], ["sitemail", "Mailing list"], ["sitedel", "Account deletion"], ["flyers", "Local flyers"], ["places", "Places"], ["failedups", "Failed uploads"], ["switches", "Feature switches"], ["updates", "Force update"], ["speed", "Speed"], ["storage", "Video storage"], ["log", "Activity log"],
 ];
 let current = "overview";
 const counts = {};
@@ -167,6 +167,9 @@ const ACTION_TEXT = { none: "Nothing (just the message)", quick_post: "Make a qu
   show_me: "Show me (app 2.3.76+)", find_friends: "Find friends (app 2.3.76+)", groups: "Groups (app 2.3.76+)" };
 const FEATURES = {
   hire: ["Hire a creator (app 2.3.82)", "Businesses and people post paid jobs (\"Film my restaurant, 50,000 UGX\"); only Hire-ready creators apply (they met the numbers in Hire jobs > Rules and Wano approved their 3-video show reel), and a job can be Pro only; the poster picks one and a chat opens; the creator links the video; the poster confirms and both rate each other. Only accounts 7+ days old with a phone number post; their first 3 jobs wait in Hire jobs. Jobs asking for fees, airtime, mobile money, phone numbers or links are refused. Wano never holds or moves the money."],
+  business: ["Business accounts and plan (website + app 2.3.82)", "Businesses apply for a free business account (adults, 7+ days old, with a phone); staff approve each one in Business & Promote. With this on, posting a Hire job needs an approved business: the first job is free, more need the Business plan. Orders and payment happen on wanoafrica.com/business only (never prices in the app). Phase 1: the business pays the mobile money number set under Prices and types the transaction ID; staff confirm."],
+  promote: ["Promote: paid reach (app 2.3.82)", "An approved business pays to show one of its posts to a number of people (packages per country under Prices). Staff review each post first, then confirm the payment; it goes live in For You labelled \"Sponsored\" until that many people saw it (14 days max; what's left becomes credit). Never signed out, never on someone's first day, never under-18s, alcohol only to known adults, at most 1 in 8 posts and twice a day per person. Only apps 2.3.82+ get them. Needs Business accounts."],
+  challenge_sponsor: ["Sponsored challenges (app 2.3.82)", "A brand pays Wano to run a challenge: \"Sponsored by\", its logo and the prize (which the brand pays the winners itself) show on the challenge. Set in Challenges > Sponsor. A sponsored challenge only shows in its countries; adults-only ones only to known adults. Betting, loans, crypto and adult brands are refused."],
   starter_boost: ["New creators: a guaranteed first audience (app 2.3.82)", "A creator's first 5 posts are shown to 50 For You viewers (not 10 or 30), go first among new posts, and reach viewers in the creator's own country first. Only creators with a known birthday. It's still a test: posts people skip stop there. The creator gets \"N people on Wano watched your video\" with the real count. Server only; every app version."],
   invite_posted: ["Invites pay when the friend posts (app 2.3.82)", "Invite points (50 instead of 20) come only when the invited friend posts a video that 10 people watched within 30 days, so empty accounts earn nothing. Points only, never cash. Needs Find friends."],
   feed_tune: ["Tune my feed (app 2.3.82)", "People pick topics they want more or less of (and \"less politics\") and countries they like. For You drops the \"less\" topics and puts the \"more\" ones and those countries first among what it already picked: it never adds posts For You wouldn't show."],
@@ -344,7 +347,36 @@ function challengeLook(c, main) {
             sound_id: sound.value.trim() || null, discover: discover.checked };
           if (await act(e.target, () => api("PUT", `/challenges/${c.id}/look`, body), "Saved")) RENDER.challenges(main);
         } }),
-        el("button", { class: "btn secondary", text: "Back", onclick: () => RENDER.challenges(main) }))));
+        el("button", { class: "btn secondary", text: "Back", onclick: () => RENDER.challenges(main) }))),
+    sponsorCard(main, c));
+}
+
+// Sponsored challenge ("challenge_sponsor" switch): a brand paid Wano; the brand pays the prizes itself.
+function sponsorCard(main, c) {
+  const sp = c.sponsor || {};
+  const f = {
+    name: el("input", { type: "text", value: sp.name || "", maxlength: 60, placeholder: "Brand name" }),
+    logo: el("input", { type: "text", value: sp.logo || "", maxlength: 1024, placeholder: "https://... (optional)" }),
+    prize: el("input", { type: "text", value: sp.prize || "", maxlength: 140, placeholder: "Top 3 win UGX 200,000 airtime" }),
+    terms: el("textarea", { maxlength: 600, rows: 3, placeholder: "Who pays the prizes, by when, and how to report a prize that wasn't paid" }),
+    countries: el("input", { type: "text", value: (sp.countries || []).join(", "), placeholder: "UG, KE (empty = everywhere)" }),
+    adults: el("input", { type: "checkbox" }),
+  };
+  f.terms.value = sp.terms || ""; f.adults.checked = !!sp.adults_only;
+  return el("div", { class: "card", style: "margin-top: 14px;" },
+    el("h3", { text: "Sponsor (paid by a brand)" }),
+    el("p", { class: "sub", text: "Needs the Sponsored challenges switch. Never betting, loans, crypto or adult brands. The brand pays the winners directly." }),
+    ...[["Brand", f.name], ["Logo link", f.logo], ["Prize", f.prize], ["Prize terms", f.terms], ["Countries", f.countries]].map(([t, i]) => el("label", { class: "field" }, el("span", { text: t }), i)),
+    el("label", { class: "row", style: "gap: 8px; margin: 8px 0;" }, f.adults, el("span", { text: "Adults only (alcohol brands)" })),
+    el("div", { class: "row", style: "gap: 8px;" },
+      el("button", { class: "btn", text: "Save sponsor", onclick: async (e) => {
+        const body = { name: f.name.value.trim(), logo: f.logo.value.trim() || null, prize: f.prize.value.trim(), terms: f.terms.value.trim(),
+          countries: f.countries.value.split(",").map((x) => x.trim()).filter(Boolean), adults_only: f.adults.checked };
+        if (await act(e.target, () => api("PUT", `/challenges/${c.id}/sponsor`, body), "Sponsor saved")) RENDER.challenges(main);
+      } }),
+      el("button", { class: "btn ghost-danger", text: "Remove sponsor", onclick: async (e) => {
+        if (await act(e.target, () => api("DELETE", `/challenges/${c.id}/sponsor`), "Sponsor removed")) RENDER.challenges(main);
+      } })));
 }
 
 const CHECKS = {
@@ -603,6 +635,93 @@ const RENDER = {
           el("button", { class: "btn small", text: "Save rules", onclick: (e) => saveRules(e.target) }),
           el("button", { class: "btn secondary small", text: "How many creators qualify?", onclick: (e) => countNow(e.target) })),
         readoutBox));
+  },
+
+  async business(main) {
+    const r = await api("GET", "/business/admin?state=waiting");
+    const promos = r.promote.promos;
+    const review = promos.filter((p) => p.state === "review"), claimed = promos.filter((p) => p.state === "claimed");
+    const live = promos.filter((p) => ["live", "done", "ended"].includes(p.state));
+    counts.business = r.accounts.length + review.length + claimed.length + r.orders.length; drawNav();
+    const again = () => RENDER.business(main);
+    const cat = (k) => r.categories[k] || k;
+    const decideAcc = async (btn, a, action) => {
+      const reason = action === "approve" ? "" : (prompt(action === "decline" ? "Why not? (they see this)" : "Why pause? (they see this)") || "");
+      if (await act(btn, () => api("POST", `/business/admin/accounts/${encodeURIComponent(a.user_id)}`, { action, reason }), "Saved")) again();
+    };
+    const reasonSel = () => el("select", { style: "max-width: 200px;" }, ...Object.entries(r.promote.reasons).map(([k, v]) => el("option", { value: k, text: v })));
+    const thumb = (p) => el("a", { href: `https://wanoafrica.com/v/${encodeURIComponent(p.video_id)}`, target: "_blank", rel: "noopener", title: "Open the post" },
+      safeUrl(p.thumbnail) ? el("img", { src: safeUrl(p.thumbnail), style: "width: 64px; height: 114px; object-fit: cover; border-radius: 8px; background: #111;" })
+        : el("div", { style: "width: 64px; height: 114px; border-radius: 8px; background: #111;" }));
+    const money = (o) => o.price == null ? "Paid with credit" : `${num(o.price)} ${o.currency}`;
+    // Prices: one row per country.
+    const rows = Object.entries(r.prices).map(([cc, v]) => ({ cc, ...v }));
+    const priceRow = (v) => {
+      const f = {
+        cc: el("input", { value: v.cc || "", maxlength: "2", style: "width: 46px;", placeholder: "UG" }),
+        currency: el("input", { value: v.currency || "", maxlength: "4", style: "width: 60px;", placeholder: "UGX" }),
+        packs: el("input", { value: (v.promote || []).map((p) => `${p.people}:${p.price}`).join(", "), style: "width: 230px;", placeholder: "1000:50000, 5000:200000" }),
+        plan: el("input", { type: "number", min: "0", value: v.plan ? String(v.plan.price) : "", style: "width: 100px;", placeholder: "price" }),
+        credit: el("input", { type: "number", min: "0", value: v.plan ? String(v.plan.credit) : "", style: "width: 90px;", placeholder: "people" }),
+        pay_to: el("input", { value: v.pay_to || "", style: "width: 260px;", placeholder: "MTN MoMo merchant 123456 (wano app LLC)" }),
+      };
+      const tr = el("tr", {}, ...["cc", "currency", "packs", "plan", "credit", "pay_to"].map((k) => el("td", {}, f[k])));
+      tr._f = f;
+      return tr;
+    };
+    const tbody = el("tbody", {}, ...rows.map(priceRow));
+    const savePrices = async (btn) => {
+      const body = {};
+      for (const tr of tbody.children) {
+        const f = tr._f; const cc = f.cc.value.trim().toUpperCase();
+        if (!cc) continue;
+        const promote = f.packs.value.split(",").map((x) => x.trim()).filter(Boolean).map((x) => { const [a, b] = x.split(":"); return { people: parseInt(a, 10), price: parseInt(b, 10) }; });
+        const plan = f.plan.value ? { price: parseInt(f.plan.value, 10), credit: parseInt(f.credit.value || "0", 10) } : null;
+        body[cc] = { currency: f.currency.value.trim().toUpperCase(), pay_to: f.pay_to.value.trim(), promote, plan };
+      }
+      if (await act(btn, () => api("PUT", "/business/admin/prices", body), "Prices saved")) again();
+    };
+    main.replaceChildren(...head("Business & Promote", "Business accounts, Business plan payments and paid promotions. Phase 1: businesses pay the mobile money number under Prices and type the transaction ID; only confirm once you see the money arrive."),
+      el("h3", { text: `Business accounts waiting (${r.accounts.length})` }),
+      el("div", { class: "card" }, r.accounts.length ? el("table", {}, el("tbody", {}, ...r.accounts.map((a) => el("tr", {},
+        el("td", {}, el("div", { style: "font-weight: 600;", text: `${a.name} · ${cat(a.category)}` }),
+          el("div", { class: "muted small", text: `@${a.username || "?"} · ${a.city}, ${a.country} · joined ${String(a.joined || "").slice(0, 10)} · ${a.has_phone ? "has phone" : "no phone"}` })),
+        el("td", { style: "text-align: right; white-space: nowrap;" },
+          el("button", { class: "btn small", text: "Approve", onclick: (e) => decideAcc(e.target, a, "approve") }), " ",
+          el("button", { class: "btn ghost-danger small", text: "Decline", onclick: (e) => decideAcc(e.target, a, "decline") })))))) : el("div", { class: "empty", text: "None waiting." })),
+      el("h3", { text: `Payments to confirm (${claimed.length + r.orders.length})` }),
+      el("p", { class: "sub", text: "Check the merchant account for each transaction ID first. \"Not found\" twice pauses the business." }),
+      el("div", { class: "card" }, (claimed.length + r.orders.length) ? el("table", {}, el("tbody", {},
+        ...r.orders.map((o) => el("tr", {}, el("td", { text: `Business plan · ${money(o)} · ID ${o.reference} · ${o.country || ""}` }),
+          el("td", { style: "text-align: right; white-space: nowrap;" },
+            el("button", { class: "btn small", text: "Money arrived", onclick: async (e) => { if (await act(e.target, () => api("POST", `/business/admin/orders/${o.id}`, { ok: true }), "Plan on")) again(); } }), " ",
+            el("button", { class: "btn ghost-danger small", text: "Not found", onclick: async (e) => { if (await act(e.target, () => api("POST", `/business/admin/orders/${o.id}`, { ok: false }), "Marked not found")) again(); } })))),
+        ...claimed.map((p) => el("tr", {}, el("td", { text: `Promote · ${p.business} · ${num(p.people)} people · ${money(p)} · ID ${p.reference}` }),
+          el("td", { style: "text-align: right; white-space: nowrap;" },
+            el("button", { class: "btn small", text: "Money arrived", onclick: async (e) => { if (await act(e.target, () => api("POST", `/business/admin/promos/${p.id}/payment`, { ok: true }), "Live")) again(); } }), " ",
+            el("button", { class: "btn ghost-danger small", text: "Not found", onclick: async (e) => { if (await act(e.target, () => api("POST", `/business/admin/promos/${p.id}/payment`, { ok: false }), "Marked not found")) again(); } })))))) : el("div", { class: "empty", text: "Nothing to confirm." })),
+      el("h3", { text: `Promotions to review (${review.length})` }),
+      el("p", { class: "sub", text: "Watch the post. Refuse scams (asking for money or details), false claims, and anything outside the business's category." }),
+      el("div", { class: "card" }, review.length ? el("table", {}, el("tbody", {}, ...review.map((p) => {
+        const sel = reasonSel();
+        return el("tr", {}, el("td", {}, thumb(p)),
+          el("td", {}, el("div", { style: "font-weight: 600;", text: `${p.business} · ${cat(p.category)}` }),
+            el("div", { class: "muted small", text: `@${p.username || "?"} · ${num(p.people)} people · ${p.city || p.country} · ${money(p)}` })),
+          el("td", { style: "text-align: right; white-space: nowrap;" },
+            el("button", { class: "btn small", text: "Approve", onclick: async (e) => { if (await act(e.target, () => api("POST", `/business/admin/promos/${p.id}/review`, { action: "approve" }), "Approved")) again(); } }), " ", sel, " ",
+            el("button", { class: "btn ghost-danger small", text: "Reject", onclick: async (e) => { if (await act(e.target, () => api("POST", `/business/admin/promos/${p.id}/review`, { action: "reject", reason: sel.value }), "Rejected")) again(); } })));
+      }))) : el("div", { class: "empty", text: "None waiting." })),
+      el("h3", { text: "Running and finished (30 days)" }),
+      el("div", { class: "card" }, live.length ? el("table", {}, el("tbody", {}, ...live.map((p) => el("tr", {}, el("td", {}, thumb(p)),
+        el("td", {}, el("div", { style: "font-weight: 600;", text: `${p.business} · ${({ live: "Live", done: "Done", ended: "Ended" })[p.state]}` }),
+          el("div", { class: "muted small", text: `${num(p.reached)} of ${num(p.people)} people · shown ${num((p.stats || {}).shown)} times · ${Math.round(((p.stats || {}).watch_rate || 0) * 100)}% watched · ${num((p.stats || {}).finished)} to the end` })),
+        el("td", { style: "text-align: right;" }, p.state === "live" ? el("button", { class: "btn ghost-danger small", text: "Stop", onclick: async (e) => { if (confirm("Stop this promotion? What it didn't reach becomes their credit.") && await act(e.target, () => api("POST", `/business/admin/promos/${p.id}/stop`), "Stopped")) again(); } }) : null))))) : el("div", { class: "empty", text: "No promotions yet." })),
+      el("h3", { text: "Prices per country" }),
+      el("p", { class: "sub", text: "A country with no prices (or no \"how to pay\") sells nothing. Packages: people:price, comma separated. Plan: monthly price and the Promote credit (people) it includes." }),
+      el("div", { class: "card" }, el("table", {}, el("thead", {}, el("tr", {}, ...["Country", "Currency", "Promote packages", "Plan price", "Plan credit", "How to pay"].map((t) => el("th", { text: t })))), tbody),
+        el("div", { class: "row", style: "gap: 8px; margin-top: 10px;" },
+          el("button", { class: "btn secondary small", text: "Add country", onclick: () => tbody.append(priceRow({})) }),
+          el("button", { class: "btn small", text: "Save prices", onclick: (e) => savePrices(e.target) }))));
   },
 
   async quickreports(main) {
@@ -1715,7 +1834,7 @@ const RENDER = {
     try { reasons = await api("GET", "/mod/reasons"); }
     catch (e) { main.replaceChildren(...head("Moderation", "Turn on Safe ban and remove (Feature switches) to use this page.")); return; }
     const [inbox, appeals, recent] = await Promise.all([api("GET", "/mod/inbox"), api("GET", "/mod/appeals"), api("GET", "/mod/actions?days=7")]);
-    const reasonSel = () => el("select", {}, ...reasons.reasons.map((r) => el("option", { value: r.key, text: r.label })));
+    const reasonSel = () => el("select", { style: "max-width: 200px;" }, ...reasons.reasons.map((r) => el("option", { value: r.key, text: r.label })));
     const key = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
     const doAct = async (btn, path, body, label) => {
       const out = await act(btn, () => api("POST", path, { ...body, key: key() }), label);

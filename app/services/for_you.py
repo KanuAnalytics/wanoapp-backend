@@ -559,7 +559,8 @@ async def record_impressions(db, *, viewer: str, current_user: Optional[str], va
     except Exception:
         logger.warning("Could not record %d feed impressions", len(docs))
     from app.services import creators
-    await creators.record_impressions(db, [it["id"] for it in items])
+    # A paid placement isn't the post earning its audience: it doesn't count toward the first-viewers test.
+    await creators.record_impressions(db, [it["id"] for it in items if it.get("source") != "sponsored"])
 
 
 async def record_watch(db, *, viewer: str, video_id: str, portion: float) -> None:

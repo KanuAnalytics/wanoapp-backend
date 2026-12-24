@@ -128,7 +128,10 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 "tv_redesign",
                 # Dec 2026, app 2.3.82 (growth): hire a creator, a guaranteed audience for new creators,
                 # invite points only once the friend posts, tune your feed, hop between countries
-                "hire", "starter_boost", "invite_posted", "feed_tune", "country_hop")
+                "hire", "starter_boost", "invite_posted", "feed_tune", "country_hop",
+                # Dec 2026 (money): business accounts and the Business plan, Promote (paid reach),
+                # sponsored challenges
+                "business", "promote", "challenge_sponsor")
 
 
 @router.get("/features")

@@ -231,6 +231,10 @@ async def create(db, me_id: str, *, text, pay, currency, place_id: Optional[str]
         raise HTTPException(status_code=403, detail=show_me.not_adult_text(me, "posting jobs"))
     if not _can_post(me):
         raise HTTPException(status_code=403, detail=NOT_YET)
+    from app.services import business
+    ok, why = await business.job_check(db, me)
+    if not ok:
+        raise HTTPException(status_code=403, detail=why)
     t = check_text(text, await comment_guard._blocked_words(db))
     amount, cur = _pay(pay, currency)
     country = _country(me)
@@ -289,6 +293,9 @@ async def for_creator(db, me_id: str) -> dict:
     rows = [r for r in rows if people.get(r.get("by"))]
     ok, why = await _can_apply(db, me)
     can_post, why_post = _post_check(me)
+    if can_post:
+        from app.services import business
+        can_post, why_post = await business.job_check(db, me)
     return {"jobs": [out(r, me["_id"], people, now) for r in rows], "can_apply": ok, "why": why, "country": country,
             "can_post": can_post, "why_post": why_post, "ready": _ready(me).get("state") or "none"}
 

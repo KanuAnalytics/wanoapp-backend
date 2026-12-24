@@ -65,7 +65,14 @@ async def list_challenges(current_user: Optional[str] = Depends(get_optional_act
     # One ended early within its first hour was a test or a mistake: not shown.
     docs = [d for d in docs if not (d.get("ended_early_by") and d["ends_at"] - d["starts_at"] < timedelta(hours=1))]
     order = {"live": 0, "upcoming": 1, "ended": 2}
-    out = [svc.public(d, now) for d in docs]
+    from app.services import creator_push
+    if await creator_push.on(db, svc.SPONSOR_SWITCH):
+        viewer = await db.users.find_one({"_id": ObjectId(current_user)},
+                                         {"localization": 1, "date_of_birth": 1}) if current_user else None
+        docs = [d for d in docs if svc.sponsor_visible(d, viewer)]
+        out = [svc.with_sponsor(svc.public(d, now), d) for d in docs]
+    else:
+        out = [svc.public(d, now) for d in docs]
     out.sort(key=lambda c: (order[c["state"]], c["ends_at"]))
     return out
 
@@ -167,3 +174,36 @@ async def edit_challenge(challenge_id: str, body: ChallengeEdit, admin: str = De
         await db.challenges.update_one({"_id": ch["_id"]}, {"$set": upd})
         await admin_log.record(db, admin, "challenge_edit", {"id": challenge_id, **upd})
     return svc.public({**ch, **upd}, svc._utcnow())
+
+
+class SponsorIn(BaseModel):
+    """A brand paid Wano to run this challenge ("challenge_sponsor" switch). The brand pays the prizes itself."""
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=2, max_length=60)
+    logo: Optional[str] = Field(None, max_length=1024)
+    prize: str = Field(min_length=3, max_length=140)
+    terms: str = Field(min_length=10, max_length=600)
+    countries: list = Field(default_factory=list, max_length=20)
+    adults_only: bool = False
+
+
+@router.put("/{challenge_id}/sponsor")
+async def set_sponsor(challenge_id: str, body: SponsorIn, admin: str = Depends(require_admin)):
+    db = get_database()
+    if not ObjectId.is_valid(challenge_id):
+        raise HTTPException(status_code=404, detail="Challenge not found")
+    sponsor = svc.clean_sponsor(body.model_dump())
+    res = await db.challenges.update_one({"_id": ObjectId(challenge_id)}, {"$set": {"sponsor": sponsor}})
+    if not res.matched_count:
+        raise HTTPException(status_code=404, detail="Challenge not found")
+    await admin_log.record(db, admin, "challenge_sponsor", {"id": challenge_id, "name": sponsor["name"]})
+    return sponsor
+
+
+@router.delete("/{challenge_id}/sponsor")
+async def clear_sponsor(challenge_id: str, admin: str = Depends(require_admin)):
+    db = get_database()
+    if not ObjectId.is_valid(challenge_id):
+        raise HTTPException(status_code=404, detail="Challenge not found")
+    await db.challenges.update_one({"_id": ObjectId(challenge_id)}, {"$unset": {"sponsor": ""}})
+    return {"ok": True}
