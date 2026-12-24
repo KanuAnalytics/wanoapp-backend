@@ -33,6 +33,8 @@ INVITE_POINTS = 20
 # (once per viewer, never the friend's or the inviter's own) within POSTED_DAYS
 # of joining. Worth more, since it's a real new creator: POSTED_POINTS.
 POSTED_SWITCH = "invite_posted"
+FAN_SWITCH = "fan_link"
+FAN_BADGE = 100
 POSTED_VIEWS = 10
 POSTED_DAYS = 30
 POSTED_POINTS = 50
@@ -144,9 +146,33 @@ async def invite_code(db, me_id: str) -> dict:
         code = (await db.users.find_one({"_id": ObjectId(me_id)}, {"invite_code": 1}))["invite_code"]
     from app.routes.share import _base
     from app.services import creator_push
+    out = {"code": code, "link": f"{_base()}/invite/{code}", "points": INVITE_POINTS}
     if await creator_push.on(db, POSTED_SWITCH):
-        return {"code": code, "link": f"{_base()}/invite/{code}", "points": POSTED_POINTS, "when": "posted"}
-    return {"code": code, "link": f"{_base()}/invite/{code}", "points": INVITE_POINTS}
+        out.update({"points": POSTED_POINTS, "when": "posted"})
+    if await creator_push.on(db, FAN_SWITCH):
+        # "fan_link": the same code as a "Follow me on Wano" link for a creator's TikTok/Instagram bio.
+        out["fan_link"] = f"{_base()}/invite/{code}?fan=1"
+        out.update(await fan_stats(db, me_id))
+    return out
+
+
+async def fan_stats(db, me_id: str) -> dict:
+    """Fans who joined through the link; "real" ones have a phone number (throwaway accounts don't count)."""
+    joined = [i["joined"] async for i in db.invites.find({"inviter": ObjectId(me_id)}, {"joined": 1}).limit(20000)]
+    real = await db.users.count_documents({"_id": {"$in": joined}, "phone_number": {"$nin": [None, ""]},
+                                           "is_active": {"$ne": False}}) if joined else 0
+    return {"fans_joined": len(joined), "fans_real": real, "fan_badge_at": FAN_BADGE, "fan_badge": real >= FAN_BADGE}
+
+
+async def _follow(db, me: ObjectId, target: ObjectId) -> bool:
+    """Follow without the push (the inviter already gets "joined through your link")."""
+    r = await db.users.update_one({"_id": me, "following": {"$ne": target}},
+                                  {"$addToSet": {"following": target}, "$inc": {"following_count": 1}})
+    if not getattr(r, "modified_count", 0):
+        return False
+    await db.users.update_one({"_id": target, "followers": {"$ne": me}},
+                              {"$addToSet": {"followers": me}, "$inc": {"followers_count": 1}})
+    return True
 
 
 async def joined(db, me_id: str, code: str) -> dict:
@@ -162,6 +188,10 @@ async def joined(db, me_id: str, code: str) -> dict:
     same_phone = me.get("phone_hash") and me.get("phone_hash") == inviter.get("phone_hash")
     r = await db.users.update_one({"_id": me["_id"], "invited_by": {"$exists": False}},
                                   {"$set": {"invited_by": inviter["_id"]}})
+    from app.services import creator_push
+    if r.modified_count and await creator_push.on(db, FAN_SWITCH):
+        # fan_link: whoever joins through someone's link follows them (a creator's fans arrive following).
+        await _follow(db, me["_id"], inviter["_id"])
     if not r.modified_count or same_phone:
         return {"counted": False}
     month = _now().strftime("%Y-%m")

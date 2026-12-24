@@ -122,13 +122,14 @@ async def starter_ids(db, docs: List[dict]) -> set:
     creators = list({d["creator_id"] for d in docs})
     oldest = min(_naive(d["created_at"]) for d in docs)
     before = {r["_id"]: r["n"] async for r in db.videos.aggregate([
-        {"$match": {"creator_id": {"$in": creators}, **_showable(), "created_at": {"$lt": oldest}}},
+        {"$match": {"creator_id": {"$in": creators}, **_showable(), "brought_in": {"$exists": False},
+                    "created_at": {"$lt": oldest}}},
         {"$group": {"_id": "$creator_id", "n": {"$sum": 1}}},
     ])}
     # Every public post since then, including any this viewer already watched
     # (left out of `docs`), so the 1st..5th are counted right.
     window = await db.videos.find({"creator_id": {"$in": [c for c in creators if before.get(c, 0) < STARTER_POSTS]},
-                                   **_showable(), "created_at": {"$gte": oldest}},
+                                   **_showable(), "brought_in": {"$exists": False}, "created_at": {"$gte": oldest}},
                                   {"creator_id": 1, "created_at": 1}).sort([("created_at", 1), ("_id", 1)]
                                                                          ).to_list(length=STARTER_POSTS * len(creators) + 500)
     seen: Dict[ObjectId, int] = {}
@@ -147,7 +148,7 @@ async def is_starter(db, video_id: ObjectId, creator: ObjectId) -> bool:
     v = await db.videos.find_one({"_id": video_id}, {"created_at": 1})
     if not v or not isinstance(v.get("created_at"), datetime):
         return False
-    older = await db.videos.count_documents({"creator_id": creator, **_showable(),
+    older = await db.videos.count_documents({"creator_id": creator, **_showable(), "brought_in": {"$exists": False},
                                              "$or": [{"created_at": {"$lt": v["created_at"]}},
                                                      {"created_at": v["created_at"], "_id": {"$lt": video_id}}]},
                                             limit=STARTER_POSTS)
@@ -398,6 +399,10 @@ async def first_viewers(db, excluded_oids: List[ObjectId], own: Optional[ObjectI
     q.update(not_flagged())     # one trusted report pauses first viewers
     from app.services.post_writing import NOT_POLITICAL
     q.update(NOT_POLITICAL)     # politics: allowed, not promoted
+    # bring_in.py: posts made for another app aren't new, and ones showing another
+    # app's logo aren't pushed to strangers.
+    q["brought_in"] = {"$exists": False}
+    q["reach_limited"] = {"$ne": True}
     docs = await db.videos.find(q, {"creator_id": 1, "created_at": 1, "country": 1}).sort(
         [("created_at", -1), ("_id", -1)]).limit(CANDIDATE_LIMIT).to_list(length=CANDIDATE_LIMIT)
 

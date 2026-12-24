@@ -133,7 +133,10 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 # sponsored challenges
                 "business", "promote", "challenge_sponsor",
                 # Dec 2026, app 2.3.82: the app answers every touch (press-in, light haptics, warm depth)
-                "ui_alive")
+                "ui_alive",
+                # Dec 2026, app 2.3.82: creators coming over from other apps: bring your videos, watermark
+                # check, TikTok sign-in, fan link, Founding Creators, "How you earn" page
+                "bring_in", "mark_check", "tiktok_verify", "fan_link", "founding", "earn_page")
 
 
 @router.get("/features")

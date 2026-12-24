@@ -215,17 +215,18 @@ async def create_video_post(
 
     if extra:
         # Posts: writing (app/services/post_writing.py): only its own fields.
-        video_doc.update({k: v for k, v in extra.items() if k in ("writing", "political")})
+        video_doc.update({k: v for k, v in extra.items() if k in ("writing", "political", "brought_in", "first_posted")})
 
     result = await db.videos.insert_one(video_doc)
 
     if scheduled_at is not None:
         return str(result.inserted_id)
 
-    # challenge_fair: a public post enters one live challenge (rules 2 only).
+    # challenge_fair: a public post enters one live challenge (rules 2 only). Not brought-in ones.
     try:
         from app.services import challenge_fair
-        await challenge_fair.stamp(db, result.inserted_id, hashtags, privacy=privacy, joined=challenge_id)
+        if not video_doc.get("brought_in"):
+            await challenge_fair.stamp(db, result.inserted_id, hashtags, privacy=privacy, joined=challenge_id)
     except Exception:
         logger.exception("Could not enter video %s in a challenge", result.inserted_id)
 

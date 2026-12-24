@@ -133,7 +133,7 @@ $("logout").addEventListener("click", () => logout());
 
 const PAGES = [
   ["overview", "Overview"], ["payouts", "Payouts"], ["pool", "Cash pool"], ["creators", "Creators"], ["paidcreators", "Paid creators"], ["political", "Political posts"],
-  ["kampala", "Kampala growth"], ["whatsapp", "WhatsApp"], ["moderation", "Reported posts"], ["messagereports", "Reported messages"], ["quickreports", "Reported quick posts"], ["commentreports", "Reported comments"], ["safety", "Safety record"], ["mod", "Moderation"], ["staff", "Staff"], ["team", "Wano Team"], ["whatsnew", "What's new"], ["groups", "Groups"], ["hirejobs", "Hire jobs"], ["business", "Business & Promote"], ["challenges", "Challenges"], ["picks", "Wano Picks"], ["studio", "Studio"], ["music", "Music library"], ["cities", "Cities"], ["categories", "Categories"], ["films", "Film submissions"], ["tvtitles", "Wano TV titles"], ["tvnumbers", "Wano TV numbers"], ["tvstrip", "Wano TV strip"], ["siteenq", "Website enquiries"], ["sitemail", "Mailing list"], ["sitedel", "Account deletion"], ["flyers", "Local flyers"], ["places", "Places"], ["failedups", "Failed uploads"], ["switches", "Feature switches"], ["updates", "Force update"], ["speed", "Speed"], ["storage", "Video storage"], ["log", "Activity log"],
+  ["kampala", "Kampala growth"], ["whatsapp", "WhatsApp"], ["moderation", "Reported posts"], ["messagereports", "Reported messages"], ["quickreports", "Reported quick posts"], ["commentreports", "Reported comments"], ["safety", "Safety record"], ["mod", "Moderation"], ["staff", "Staff"], ["team", "Wano Team"], ["whatsnew", "What's new"], ["groups", "Groups"], ["hirejobs", "Hire jobs"], ["business", "Business & Promote"], ["bringin", "Creators coming over"], ["challenges", "Challenges"], ["picks", "Wano Picks"], ["studio", "Studio"], ["music", "Music library"], ["cities", "Cities"], ["categories", "Categories"], ["films", "Film submissions"], ["tvtitles", "Wano TV titles"], ["tvnumbers", "Wano TV numbers"], ["tvstrip", "Wano TV strip"], ["siteenq", "Website enquiries"], ["sitemail", "Mailing list"], ["sitedel", "Account deletion"], ["flyers", "Local flyers"], ["places", "Places"], ["failedups", "Failed uploads"], ["switches", "Feature switches"], ["updates", "Force update"], ["speed", "Speed"], ["storage", "Video storage"], ["log", "Activity log"],
 ];
 let current = "overview";
 const counts = {};
@@ -169,6 +169,12 @@ const FEATURES = {
   hire: ["Hire a creator (app 2.3.82)", "Businesses and people post paid jobs (\"Film my restaurant, 50,000 UGX\"); only Hire-ready creators apply (they met the numbers in Hire jobs > Rules and Wano approved their 3-video show reel), and a job can be Pro only; the poster picks one and a chat opens; the creator links the video; the poster confirms and both rate each other. Only accounts 7+ days old with a phone number post; their first 3 jobs wait in Hire jobs. Jobs asking for fees, airtime, mobile money, phone numbers or links are refused. Wano never holds or moves the money."],
   business: ["Business accounts and plan (website + app 2.3.82)", "Businesses apply for a free business account (adults, 7+ days old, with a phone); staff approve each one in Business & Promote. With this on, posting a Hire job needs an approved business: the first job is free, more need the Business plan. Orders and payment happen on wanoafrica.com/business only (never prices in the app). Phase 1: the business pays the mobile money number set under Prices and types the transaction ID; staff confirm."],
   promote: ["Promote: paid reach (app 2.3.82)", "An approved business pays to show one of its posts to a number of people (packages per country under Prices). Staff review each post first, then confirm the payment; it goes live in For You labelled \"Sponsored\" until that many people saw it (14 days max; what's left becomes credit). Never signed out, never on someone's first day, never under-18s, alcohol only to known adults, at most 1 in 8 posts and twice a day per person. Only apps 2.3.82+ get them. Needs Business accounts."],
+  bring_in: ["Bring your videos (app 2.3.82)", "Creators post videos they first made for TikTok, Instagram, YouTube... marked \"First posted on TikTok · Mar 2026\". They reach the creator's followers but never get a new post's first audience, never fill the New tab, never enter challenges, never count for paid creators and never notify followers. 30 a day, 300 in all."],
+  mark_check: ["Watermark check (server)", "Every new video is read for another app's logo (TikTok, Instagram, CapCut, Likee...) and the @name on it. Their own name, or none readable: followers only, not pushed to strangers, and the creator is told to upload the clean version. Someone else's name: held for review (Creators coming over). Wano never removes another app's logo. Needs tesseract (installed in the server image)."],
+  tiktok_verify: ["Verify with TikTok (app 2.3.82)", "Creators sign in with TikTok (official Login Kit) so Wano knows the account is theirs and can show \"Verified on TikTok · 120K followers\" on their profile, never added to Wano counts. Needs TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET on the server and Wano's TikTok developer app approved."],
+  fan_link: ["Fan link (app 2.3.82)", "A creator's invite link becomes \"Follow @name on Wano\" for their TikTok/Instagram bio; anyone who joins through it follows them at once. Fan badge at 100 fans with a phone number. Needs Find friends."],
+  founding: ["Founding Creators (app 2.3.82)", "The first 100 creators per country, approved in Creators coming over, get a numbered badge for good. Needs 18+, a phone, 3 new (not brought-in) videos in 60 days and no warnings. Can be taken back for reposting."],
+  earn_page: ["How you earn page (app 2.3.82)", "One honest screen of every way creators grow and earn, each marked Open, Not yet or Coming. Never promises cash that's switched off."],
   ui_alive: ["The app answers every touch (app 2.3.82)", "Buttons and chips dip when pressed and spring back, meaningful taps get a light buzz (throttled, so mashing a button never shakes the phone non-stop), picked chips show a tick, cards get warm depth, and the tab bar gives a small hop and an amber dot. People with Reduce Motion on get no movement. Off: exactly as before."],
   challenge_sponsor: ["Sponsored challenges (app 2.3.82)", "A brand pays Wano to run a challenge: \"Sponsored by\", its logo and the prize (which the brand pays the winners itself) show on the challenge. Set in Challenges > Sponsor. A sponsored challenge only shows in its countries; adults-only ones only to known adults. Betting, loans, crypto and adult brands are refused."],
   starter_boost: ["New creators: a guaranteed first audience (app 2.3.82)", "A creator's first 5 posts are shown to 50 For You viewers (not 10 or 30), go first among new posts, and reach viewers in the creator's own country first. Only creators with a known birthday. It's still a test: posts people skip stop there. The creator gets \"N people on Wano watched your video\" with the real count. Server only; every app version."],
@@ -723,6 +729,43 @@ const RENDER = {
         el("div", { class: "row", style: "gap: 8px; margin-top: 10px;" },
           el("button", { class: "btn secondary small", text: "Add country", onclick: () => tbody.append(priceRow({})) }),
           el("button", { class: "btn small", text: "Save prices", onclick: (e) => savePrices(e.target) }))));
+  },
+
+  async bringin(main) {
+    const r = await api("GET", "/bring-in/admin");
+    const waiting = r.founding.filter((f) => f.state === "waiting"), approved = r.founding.filter((f) => f.state === "approved");
+    const theirs = r.marks.filter((m) => m.state === "not_theirs"), own = r.marks.filter((m) => m.state === "own");
+    counts.bringin = waiting.length + theirs.filter((m) => m.held).length; drawNav();
+    const again = () => RENDER.bringin(main);
+    const decide = async (btn, f, action) => {
+      const reason = action === "approve" ? "" : (prompt("Why? (they see this)") || "");
+      if (await act(btn, () => api("POST", `/bring-in/admin/founding/${encodeURIComponent(f.user_id)}`, { action, reason }), "Saved")) again();
+    };
+    const thumb = (m) => el("a", { href: `https://wanoafrica.com/v/${encodeURIComponent(m.video_id)}`, target: "_blank", rel: "noopener" },
+      safeUrl(m.thumbnail) ? el("img", { src: safeUrl(m.thumbnail), style: "width: 64px; height: 114px; object-fit: cover; border-radius: 8px; background: #111;" })
+        : el("div", { style: "width: 64px; height: 114px; border-radius: 8px; background: #111;" }));
+    const elsewhere = (f) => (f.elsewhere || []).map((e) => `${e.app} @${e.name}${e.followers != null ? " · " + num(e.followers) + " followers" : ""}`).join(", ");
+    const markRow = (m) => el("tr", {}, el("td", {}, thumb(m)),
+      el("td", {}, el("div", { style: "font-weight: 600;", text: `@${m.username || "?"} · ${m.apps.join(", ")} logo · name on video: ${m.names.length ? "@" + m.names.join(", @") : "none readable"}` }),
+        el("div", { class: "muted small", text: `Their names: ${m.their_handles.length ? "@" + m.their_handles.join(", @") : "none saved"}${m.held ? " · held (unhold in Reported posts if it's theirs)" : ""}` })),
+      el("td", { style: "text-align: right;" }, el("button", { class: "btn secondary small", text: "It's theirs: full reach", onclick: async (e) => { if (await act(e.target, () => api("POST", `/bring-in/admin/marks/${m.video_id}/clear`), "Cleared")) again(); } })));
+    main.replaceChildren(...head("Creators coming over", "Founding Creator applications, and videos the watermark check found with another app's logo."),
+      el("h3", { text: `Founding Creators waiting (${waiting.length})` }),
+      el("p", { class: "sub", text: `Open their channel first: their own work, real effort, nothing reposted. ${r.spots} spots per country; numbers are given in order.` }),
+      el("div", { class: "card" }, waiting.length ? el("table", {}, el("tbody", {}, ...waiting.map((f) => el("tr", {},
+        el("td", {}, el("div", { style: "font-weight: 600;", text: `@${f.username || "?"} · ${f.country}` }),
+          el("div", { class: "muted small", text: `${num(f.followers)} Wano followers${elsewhere(f) ? " · " + elsewhere(f) : ""}` })),
+        el("td", { style: "text-align: right; white-space: nowrap;" },
+          el("button", { class: "btn small", text: "Approve", onclick: (e) => decide(e.target, f, "approve") }), " ",
+          el("button", { class: "btn ghost-danger small", text: "Decline", onclick: (e) => decide(e.target, f, "decline") })))))) : el("div", { class: "empty", text: "None waiting." })),
+      el("h3", { text: `Someone else's name on the video (${theirs.length})` }),
+      el("div", { class: "card" }, theirs.length ? el("table", {}, el("tbody", {}, ...theirs.map(markRow))) : el("div", { class: "empty", text: "None." })),
+      el("h3", { text: `Their own logo: followers only (${own.length})` }),
+      el("div", { class: "card" }, own.length ? el("table", {}, el("tbody", {}, ...own.slice(0, 50).map(markRow))) : el("div", { class: "empty", text: "None." })),
+      el("h3", { text: `Founding Creators (${approved.length})` }),
+      el("div", { class: "card" }, approved.length ? el("table", {}, el("tbody", {}, ...approved.map((f) => el("tr", {},
+        el("td", { text: `#${f.number} · ${f.country} · @${f.username || "?"}` }),
+        el("td", { style: "text-align: right;" }, el("button", { class: "btn ghost-danger small", text: "Take back", onclick: (e) => decide(e.target, f, "revoke") })))))) : el("div", { class: "empty", text: "None yet." })));
   },
 
   async quickreports(main) {

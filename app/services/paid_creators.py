@@ -68,7 +68,8 @@ def _counts(row: dict) -> dict:
 
 def _post_filter() -> dict:
     """Public, live, playable, not held: what keeps the app alive."""
-    return {**counted_posts(), "privacy": "public", "moderation.state": {"$nin": ["held", "removed"]}}
+    return {**counted_posts(), "privacy": "public", "moderation.state": {"$nin": ["held", "removed"]},
+            "brought_in": {"$exists": False}}   # videos made for another app aren't new Wano posts
 
 
 def month_bounds(local_any: datetime) -> (datetime, datetime):

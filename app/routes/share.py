@@ -959,6 +959,11 @@ async def invite_page(code: str, request: Request):
                                                         "is_active": 1, "is_banned": 1, "deleted_at": 1})
     name = _clean((u or {}).get("display_name") or (u or {}).get("username"), 60) if guest_safe.public_ok(u) else ""
     heading = f"{name} invited you to Wano" if name else "You're invited to Wano"
+    if request.query_params.get("fan") == "1" and name and await __import__(
+            "app.services.creator_push", fromlist=["on"]).on(db, find_friends.FAN_SWITCH):
+        # fan_link: a creator's "Follow me on Wano" link from their TikTok or Instagram bio.
+        handle = _clean((u or {}).get("username"), 40)
+        heading = f"Follow {name} on Wano" + (f" (@{handle})" if handle and handle != name else "")
     return _simple_page(title=heading, description="African videos from home and abroad. Free.", image=None,
                         url=f"{_base()}/invite/{code}", path=f"invite/{code}", heading=heading,
                         sub="Watch, post and share African videos. Free on Play Store & App Store.",

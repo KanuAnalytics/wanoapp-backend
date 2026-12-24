@@ -191,7 +191,8 @@ async def notify_new_posts(db) -> dict:
     out = {"posts": 0, "sent": 0}
     window = {"$gte": _naive(since), "$lte": _naive(now + timedelta(minutes=10))}
     # Trial posts wait until the creator shares them with followers.
-    q = {**_visible_post(), "trial": {"$ne": True}, "followers_notified_at": {"$exists": False},
+    # Brought-in posts (bring_in.py) were made for another app: 50 of them mustn't ping followers 50 times.
+    q = {**_visible_post(), "trial": {"$ne": True}, "brought_in": {"$exists": False}, "followers_notified_at": {"$exists": False},
          "$or": [{"created_at": window}, {"trial_shared_at": window}]}
     posts = await db.videos.find(q, {"creator_id": 1, "description": 1, "title": 1}).sort(
         "created_at", 1).limit(200).to_list(200)
@@ -569,6 +570,11 @@ async def _settle_invites(db):
     return await find_friends.settle_invites(db)
 
 
+async def _mark_check(db):
+    from app.services import bring_in
+    return await bring_in.sweep(db)
+
+
 async def _purge_messages(db):
     from app.services import messages
     return await messages.purge_messages(db)
@@ -604,6 +610,7 @@ class GrowthLoop:
                        asyncio.create_task(self._every(1800, _comeback, "comeback_nudges")),
                        asyncio.create_task(self._every(1800, _paid_creators, "paid_creators")),
                        asyncio.create_task(self._every(1800, _settle_invites, "settle_invites")),
+                       asyncio.create_task(self._every(180, _mark_check, "mark_check")),
                        asyncio.create_task(self._every(600, _winback_email, "winback_email")),
                        asyncio.create_task(self._every(1800, _winback_push, "winback_push"))]
 

@@ -101,6 +101,8 @@ async def lifespan(app: FastAPI):
     from app.services import business as _biz, promote as _promote
     await _biz.ensure_indexes(get_database())      # business accounts ("business" switch)
     await _promote.ensure_indexes(get_database())  # Promote ("promote" switch)
+    from app.services import bring_in as _bring_in
+    await _bring_in.ensure_indexes(get_database())  # creators coming over from other apps
     from app.services import feed_tune as _feed_tune
     await _feed_tune.ensure_indexes(get_database())  # One country's feed ("country_hop" switch)
     from app.services import groups as _groups

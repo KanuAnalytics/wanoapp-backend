@@ -89,7 +89,8 @@ def discover_filter() -> dict:
     """showable_filter() for posts picked for people who don't follow the writer:
     political posts stay out (app/services/post_writing.py)."""
     from app.services.post_writing import NOT_POLITICAL
-    return {**showable_filter(), **NOT_POLITICAL}
+    # Posts showing another app's logo reach the creator's followers only (bring_in.py).
+    return {**showable_filter(), **NOT_POLITICAL, "reach_limited": {"$ne": True}}
 
 
 def variant_for(viewer: str) -> str:

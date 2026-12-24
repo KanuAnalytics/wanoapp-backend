@@ -159,6 +159,9 @@ class VideoPost(BaseModel):
     photo_lines: Optional[List[str]] = Field(None, max_length=10)
     card: Optional[str] = Field(None, max_length=12)
     language: Optional[str] = Field(None, max_length=40)
+    # bring_in (Dec 2026): a video first posted on another app ("tiktok", "instagram"...), and when.
+    brought_in: Optional[str] = Field(None, max_length=12)
+    first_posted: Optional[str] = Field(None, max_length=10)
 
 class StitchClip(BaseModel):
     url: str
@@ -338,6 +341,9 @@ async def post_video(
                         detail="This video is already used by another post",
                     )
 
+        from app.services import bring_in
+        bring_extra = await bring_in.prepare(get_database(), current_user, input.brought_in, input.first_posted)
+
         from app.services import post_writing
         writing_extra = await post_writing.prepare(
             get_database(), current_user, media_type=input.media_type, images=input.images, title=input.title,
@@ -361,7 +367,7 @@ async def post_video(
 
         # paid_spread: a paid creator's posts past today's limit go out on the next days.
         spread_at = None
-        if scheduled_at is None and reply_to is None and not input.trial and input.privacy == "public":
+        if scheduled_at is None and reply_to is None and not input.trial and input.privacy == "public" and not bring_extra:
             from app.services import paid_creators
             spread_at = await paid_creators.spread_slot(get_database(), current_user)
             if spread_at is not None:
@@ -373,7 +379,8 @@ async def post_video(
             points_category=await _points_category(input.points_category),
             trial=input.trial and await _trial_on(),
             ai_generated=input.ai_generated and await _ai_label_on(),
-            challenge_id=input.challenge_id,
+            # A brought-in video was made for another app: it doesn't enter today's challenge.
+            challenge_id=None if bring_extra else input.challenge_id,
             remix_enabled=input.remix_enabled is not False,
             media_type=input.media_type,
             images=input.images,
@@ -396,7 +403,7 @@ async def post_video(
             scheduled_at=scheduled_at,
             scheduled_timezone=scheduled_timezone,
             spread=spread_at is not None,
-            extra=writing_extra,
+            extra={**(writing_extra or {}), **bring_extra},
         )
         from app.services import paid_creators
         await paid_creators.after_post(get_database(), current_user, spread_at)
@@ -404,7 +411,7 @@ async def post_video(
         if reply_to:
             from app.services import replies
             await replies.after_create(get_database(), reply_to, video_id, current_user, bool(scheduled_at))
-        if not scheduled_at and not input.trial and input.privacy == "public":
+        if not scheduled_at and not input.trial and input.privacy == "public" and not bring_extra:
             from app.services import mentions
             mentions.notify_later(get_database(), current_user, input.description, video_id)
 

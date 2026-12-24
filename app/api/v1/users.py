@@ -269,6 +269,8 @@ class UserWithDetailsResponse(BaseModel):
     tier: Optional[str] = None  # Creator milestone tier (app/services/milestones.py)
     home_ground: Optional[Dict[str, Any]] = None  # Representing (app/services/home_ground.py)
     business: Optional[Dict[str, Any]] = None  # {"name", "category"}: a Wano-approved business ("business" switch)
+    elsewhere: Optional[List[Dict[str, Any]]] = None  # verified accounts on other apps (bring_in.py), never added to Wano counts
+    founding: Optional[Dict[str, Any]] = None  # {"country", "number"}: a Founding Creator ("founding" switch)
     blocked: Optional[bool] = None  # If this user has blocked current user
     
     
@@ -1519,6 +1521,12 @@ async def get_user_complete(
         from app.services import business as _biz
         if await _biz.on(db):
             response_data["business"] = _biz.label(user)
+    if user.get("handles") or user.get("founding"):
+        from app.services import bring_in as _bi
+        if user.get("handles") and await _bi.on(db, _bi.TIKTOK_SWITCH):
+            response_data["elsewhere"] = _bi.public_elsewhere(user) or None
+        if user.get("founding") and await _bi.on(db, _bi.FOUNDING_SWITCH):
+            response_data["founding"] = _bi.founding_public(user)
     return UserWithDetailsResponse(**response_data)
 
 @router.get("/{user_id}/raw", response_model=Dict[str, Any])

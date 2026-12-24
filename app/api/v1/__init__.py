@@ -61,6 +61,8 @@ from app.api.v1.hire import router as hire_router  # noqa: E402
 api_router.include_router(hire_router, prefix="/hire", tags=["hire"])
 from app.api.v1.business import router as business_router  # noqa: E402
 api_router.include_router(business_router, prefix="/business", tags=["business"])
+from app.api.v1.bring_in import router as bring_in_router  # noqa: E402
+api_router.include_router(bring_in_router, prefix="/bring-in", tags=["bring-in"])
 from app.api.v1.feed_tune import router as feed_tune_router  # noqa: E402
 api_router.include_router(feed_tune_router, prefix="/feed-tune", tags=["feed"])
 from app.api.v1.find_friends import router as find_friends_router  # noqa: E402

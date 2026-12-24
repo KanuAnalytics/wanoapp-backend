@@ -347,7 +347,7 @@ async def top(db, *, country: Optional[str] = None, limit: int = 40,
     while len(out) < limit and start < len(order):
         chunk = order[start:start + max(limit * 2, 40)]
         start += len(chunk)
-        q = {**_showable(), "_id": {"$in": [ObjectId(v) for v, _ in chunk]}}
+        q = {**_showable(), "_id": {"$in": [ObjectId(v) for v, _ in chunk]}, "reach_limited": {"$ne": True}}
         if exclude_creator is not None:
             q["creator_id"] = {"$ne": exclude_creator}
         docs = {str(d["_id"]): d async for d in db.videos.find(q, {"creator_id": 1, "created_at": 1, "country": 1})}

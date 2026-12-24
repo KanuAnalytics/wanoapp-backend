@@ -83,6 +83,8 @@ class FeedVideo(BaseModel):
     # "business_id"}; the app shows "Sponsored · name" and "Not interested".
     # Only sent to apps that ask with sponsored=1.
     sponsor: Optional[dict] = None
+    # bring_in: "First posted on TikTok · Mar 2026" for a video made for another app.
+    first_posted_on: Optional[str] = None
 
 
 def _count(value) -> int:
@@ -98,6 +100,11 @@ def _text(value) -> Optional[str]:
     if value is None:
         return None
     return value if isinstance(value, str) else str(value)
+
+
+def _first_posted_on(video: dict) -> Optional[str]:
+    from app.services import bring_in
+    return bring_in.label(video)
 
 
 def promote_label(p: dict) -> dict:
@@ -133,6 +140,7 @@ def _feed_video(video: dict, **fields) -> FeedVideo:
         created_at=video.get("created_at"),
         sound=sound if isinstance(sound, dict) and sound.get("title") else None,
         writing=post_writing.writing_for_feed(video),
+        first_posted_on=_first_posted_on(video),
         **fields,
     )
 
@@ -352,6 +360,10 @@ async def get_feed(
                         exclude_creator_ids.update(following_oids)
 
             match_conditions.update({"privacy": "public"})
+            # bring_in.py: posts made for another app aren't "new"; ones showing another app's logo
+            # reach followers only.
+            match_conditions["brought_in"] = {"$exists": False}
+            match_conditions["reach_limited"] = {"$ne": True}
             # Political posts reach people who follow the writer, not strangers (post_writing).
             followed = [ObjectId(u) for u in (user_doc or {}).get("following", []) if ObjectId.is_valid(str(u))]
             match_conditions["$or"] = [{"political": {"$ne": True}}, {"creator_id": {"$in": followed[:2000]}}]
@@ -363,6 +375,8 @@ async def get_feed(
                 {
                     "privacy": "public",
                     "political": {"$ne": True},
+                    "brought_in": {"$exists": False},
+                    "reach_limited": {"$ne": True},
                 }
             )
 
@@ -423,7 +437,7 @@ async def get_feed(
                     "thumbnail": "$urls.thumbnail",
                     "media_type": {"$ifNull": ["$media_type", "video"]},
                     "images": {"$ifNull": ["$images", []]},
-                    "sound": 1, "writing": 1,
+                    "sound": 1, "writing": 1, "brought_in": 1, "first_posted": 1,
                     "is_active": 1,
                     "supports_landscape": 1,
                     "user": {
@@ -587,7 +601,7 @@ async def get_feed(
                     "thumbnail": "$urls.thumbnail",
                     "media_type": {"$ifNull": ["$media_type", "video"]},
                     "images": {"$ifNull": ["$images", []]},
-                    "sound": 1, "writing": 1,
+                    "sound": 1, "writing": 1, "brought_in": 1, "first_posted": 1,
                     "privacy": 1,
                     "supports_landscape": 1,
                     "created_at": 1,
@@ -664,7 +678,7 @@ async def _group_videos(db, current_user, group_id, video_id, skip: int, limit: 
         "_id": {"$toString": "$_id"}, "creator_id": {"$toString": "$creator_id"}, "title": 1, "description": 1,
         "remoteUrl": 1, "remoteUrl_CF": 1, "views_count": 1, "likes_count": 1, "comments_count": 1, "created_at": 1,
         "thumbnail": "$urls.thumbnail", "media_type": {"$ifNull": ["$media_type", "video"]},
-        "images": {"$ifNull": ["$images", []]}, "sound": 1, "writing": 1, "is_active": 1, "supports_landscape": 1,
+        "images": {"$ifNull": ["$images", []]}, "sound": 1, "writing": 1, "brought_in": 1, "first_posted": 1, "is_active": 1, "supports_landscape": 1,
         "user": {"username": "$creator.username", "display_name": "$creator.display_name",
                  "profile_picture": "$creator.profile_picture", "is_active": "$creator.is_active",
                  "tier": "$creator.tier"},
@@ -808,7 +822,7 @@ async def get_feed_v2(
             "thumbnail": "$urls.thumbnail",
             "media_type": {"$ifNull": ["$media_type", "video"]},
             "images": {"$ifNull": ["$images", []]},
-            "sound": 1, "writing": 1, "supports_landscape": 1, "created_at": 1, "country": 1,
+            "sound": 1, "writing": 1, "brought_in": 1, "first_posted": 1, "supports_landscape": 1, "created_at": 1, "country": 1,
             "user": {
                 "username": "$creator.username",
                 "display_name": "$creator.display_name",
@@ -921,7 +935,7 @@ async def _hydrate_trending(db, oids: list, user_doc: dict, extra: Optional[dict
             "title": 1, "description": 1, "remoteUrl": 1, "remoteUrl_CF": 1,
             "views_count": 1, "likes_count": 1, "comments_count": 1,
             "thumbnail": "$urls.thumbnail", "media_type": {"$ifNull": ["$media_type", "video"]},
-            "images": {"$ifNull": ["$images", []]}, "sound": 1, "writing": 1, "supports_landscape": 1, "created_at": 1,
+            "images": {"$ifNull": ["$images", []]}, "sound": 1, "writing": 1, "brought_in": 1, "first_posted": 1, "supports_landscape": 1, "created_at": 1,
             "user": {"username": "$creator.username", "display_name": "$creator.display_name",
                      "profile_picture": "$creator.profile_picture", "is_active": "$creator.is_active", "tier": "$creator.tier"},
         }},
