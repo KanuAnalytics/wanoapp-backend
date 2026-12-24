@@ -85,23 +85,71 @@ def active(user: dict) -> Optional[dict]:
     return t if (t["more"] or t["less"] or t["countries"]) else None
 
 
+# Posts without a points category still get a topic from their own words: a
+# hashtag or a plain word in the caption. Only clear words, so a stray "church"
+# in a comedy skit is the worst it gets; the category always wins.
+TOPIC_WORDS: Dict[str, set] = {
+    "comedy": {"comedy", "funny", "skit", "skits", "prank", "joke", "jokes", "lol", "comedian", "laugh"},
+    "music": {"music", "song", "songs", "dance", "dancing", "dancer", "afrobeats", "amapiano", "gospelmusic",
+              "bongo", "singer", "singing", "cover", "dancechallenge", "dj"},
+    "food_culture": {"food", "cooking", "recipe", "recipes", "cook", "kitchen", "rolex", "jollof", "chapati",
+                     "matooke", "culture", "tradition", "traditional"},
+    "learn_news": {"learn", "education", "tutorial", "howto", "tips", "lesson", "school", "study"},
+    "local_news": {"news", "breaking", "update", "updates"},
+    "film": {"film", "movie", "movies", "documentary", "shortfilm", "trailer", "nollywood", "series"},
+    "sports": {"football", "soccer", "sports", "sport", "goal", "goals", "basketball", "boxing", "athletics",
+               "afcon", "match"},
+    "fashion_beauty": {"fashion", "style", "outfit", "makeup", "beauty", "hair", "hairstyle", "nails", "ootd"},
+    "health": {"health", "fitness", "workout", "gym", "wellness", "diet", "exercise"},
+    "nature_travel": {"travel", "nature", "safari", "tourism", "wildlife", "beach", "hiking", "visit"},
+    "faith": {"faith", "church", "prayer", "pray", "jesus", "god", "gospel", "bible", "worship", "islam",
+              "quran", "mosque", "sermon", "blessed"},
+    "family": {"family", "kids", "baby", "parenting", "mom", "mum", "dad", "wedding", "marriage", "couple"},
+    "farming_animals": {"farming", "farm", "farmer", "agriculture", "poultry", "goats", "cows", "animals",
+                        "crops", "harvest"},
+    "diaspora": {"diaspora", "abroad", "london", "usa", "uk", "canada", "dubai"},
+    "business_skills": {"business", "hustle", "entrepreneur", "money", "sales", "marketing", "skills", "career"},
+    "tech_gaming": {"tech", "technology", "gaming", "gamer", "game", "phone", "iphone", "coding", "ai"},
+}
+_TOKEN = None
+
+
+def topics_of(doc: dict) -> set:
+    """The post's topics: its category if it has one, else words from its caption and hashtags."""
+    cat = doc.get("category")
+    if isinstance(cat, str) and cat:
+        return {cat}
+    global _TOKEN
+    if _TOKEN is None:
+        import re
+        _TOKEN = re.compile(r"[a-z]+")
+    text = " ".join(str(doc.get(k) or "") for k in ("title", "description")).lower()
+    words = set(_TOKEN.findall(text))
+    tags = doc.get("hashtags")
+    if isinstance(tags, list):
+        words |= {str(h).lower().lstrip("#") for h in tags if isinstance(h, str)}
+    return {k for k, ws in TOPIC_WORDS.items() if words & ws}
+
+
 async def apply(db, queues: Dict[str, list], tune: dict) -> None:
     """Drop "less", put "more" first, in every source queue (in place)."""
     ids = list({d["_id"] for q in queues.values() for d in q})
     if not ids:
         return
-    info = {d["_id"]: d async for d in db.videos.find({"_id": {"$in": ids}},
-                                                      {"category": 1, "country": 1, "political": 1})}
+    info = {d["_id"]: d async for d in db.videos.find(
+        {"_id": {"$in": ids}}, {"category": 1, "country": 1, "political": 1, "title": 1, "description": 1,
+                                "hashtags": 1})}
     less, more, countries = set(tune["less"]), set(tune["more"]), set(tune["countries"])
     no_politics = "politics" in less
+    topics = {i: topics_of(d) for i, d in info.items()}
 
     def dropped(d) -> bool:
         i = info.get(d["_id"]) or {}
-        return (i.get("category") in less) or (no_politics and i.get("political") is True)
+        return bool(topics.get(d["_id"], set()) & less) or (no_politics and i.get("political") is True)
 
     def liked(d) -> bool:
         i = info.get(d["_id"]) or {}
-        return (i.get("category") in more) or ((i.get("country") or "").upper() in countries)
+        return bool(topics.get(d["_id"], set()) & more) or ((i.get("country") or "").upper() in countries)
 
     for k, q in queues.items():
         kept = [d for d in q if not dropped(d)]
@@ -109,19 +157,49 @@ async def apply(db, queues: Dict[str, list], tune: dict) -> None:
 
 
 # ------------------------------------------------------------------ countries
+# A country is listed when its feed would really be full: MIN_POSTS posts after
+# counting at most PER_CREATOR_COUNTED per creator (the New feed spreads out
+# creators who post a lot), from at least MIN_CREATORS creators.
+MIN_CREATORS = 5
+PER_CREATOR_COUNTED = 5
+
+
+async def unknown_country_creators(db) -> List[ObjectId]:
+    """Creators with no country saved. Their older posts were stamped "NG" by
+    default, so they're kept out of country feeds and the country list."""
+    hit = _unknown_cache
+    if hit[1] is not None and time.monotonic() - hit[0] < COUNTRIES_CACHE_SECONDS:
+        return hit[1]
+    ids = [u["_id"] async for u in db.users.find(
+        {"$or": [{"localization.country": {"$exists": False}}, {"localization.country": None},
+                 {"localization.country": ""}]}, {"_id": 1}).limit(20000)]
+    _unknown_cache[0], _unknown_cache[1] = time.monotonic(), ids
+    return ids
+
+
+_unknown_cache: list = [0.0, None]
+
+
 async def countries(db, now: Optional[datetime] = None) -> List[dict]:
     if _countries_cache[1] is not None and time.monotonic() - _countries_cache[0] < COUNTRIES_CACHE_SECONDS:
         return _countries_cache[1]
     from app.services.creators import _showable
     from app.services.feed_extras import COUNTRY_NAMES
     now = now or datetime.utcnow()
+    match = {**_showable(), "political": {"$ne": True}, "created_at": {"$gte": now - timedelta(days=DAYS)},
+             "country": {"$type": "string"}}
+    unknown = await unknown_country_creators(db)
+    if unknown:
+        match["creator_id"] = {"$nin": unknown}
     rows = await db.videos.aggregate([
-        {"$match": {**_showable(), "political": {"$ne": True}, "created_at": {"$gte": now - timedelta(days=DAYS)}}},
-        {"$group": {"_id": {"$toUpper": "$country"}, "n": {"$sum": 1}}},
-        {"$match": {"n": {"$gte": MIN_POSTS}}},
-        {"$sort": {"n": -1}},
+        {"$match": match},
+        {"$group": {"_id": {"c": {"$toUpper": "$country"}, "u": "$creator_id"}, "n": {"$sum": 1}}},
+        {"$group": {"_id": "$_id.c", "posts": {"$sum": {"$min": ["$n", PER_CREATOR_COUNTED]}},
+                    "creators": {"$sum": 1}}},
+        {"$match": {"posts": {"$gte": MIN_POSTS}, "creators": {"$gte": MIN_CREATORS}}},
+        {"$sort": {"posts": -1}},
     ]).to_list(length=80)
-    out = [{"code": r["_id"], "name": COUNTRY_NAMES[r["_id"]], "posts": r["n"]}
+    out = [{"code": r["_id"], "name": COUNTRY_NAMES[r["_id"]], "posts": r["posts"], "creators": r["creators"]}
            for r in rows if isinstance(r.get("_id"), str) and r["_id"] in COUNTRY_NAMES]
     _countries_cache[0], _countries_cache[1] = time.monotonic(), out
     return out
@@ -129,6 +207,7 @@ async def countries(db, now: Optional[datetime] = None) -> List[dict]:
 
 def clear_cache():
     _countries_cache[0], _countries_cache[1] = 0.0, None
+    _unknown_cache[0], _unknown_cache[1] = 0.0, None
 
 
 def country_param(c) -> str:

@@ -109,6 +109,19 @@ def _can_post(u: dict, now: Optional[datetime] = None) -> bool:
     return bool(made and made <= (now or _now()) - timedelta(days=POST_NO_PHONE_DAYS))
 
 
+NOT_YET = "New accounts can post jobs a week after joining with a phone number, or a month after joining"
+
+
+def _post_check(u: dict) -> tuple:
+    """(can post, why not), so the app can say so before anyone types a job."""
+    from app.services import show_me
+    if not show_me.adult(u):
+        return False, show_me.not_adult_text(u, "posting jobs")
+    if not _can_post(u):
+        return False, NOT_YET
+    return True, None
+
+
 def _pay(amount, currency) -> tuple:
     if isinstance(amount, bool) or not isinstance(amount, int) or not 0 < amount <= PAY_MAX:
         raise HTTPException(status_code=422, detail="Say how much you'll pay")
@@ -216,8 +229,7 @@ async def create(db, me_id: str, *, text, pay, currency, place_id: Optional[str]
     if not show_me.adult(me):
         raise HTTPException(status_code=403, detail=show_me.not_adult_text(me, "posting jobs"))
     if not _can_post(me):
-        raise HTTPException(status_code=403, detail="New accounts can post jobs a week after joining with a phone "
-                                                    "number, or a month after joining")
+        raise HTTPException(status_code=403, detail=NOT_YET)
     t = check_text(text, await comment_guard._blocked_words(db))
     amount, cur = _pay(pay, currency)
     country = _country(me)
@@ -254,7 +266,8 @@ async def for_creator(db, me_id: str) -> dict:
     now = _now()
     country = _country(me)
     if not country:
-        return {"jobs": [], "can_apply": False, "why": "Set your country in your profile to see jobs"}
+        return {"jobs": [], "can_apply": False, "why": "Set your country in your profile to see jobs", "country": None,
+                "can_post": False, "why_post": "Set your country in your profile to post jobs"}
     q = {**_visible_q(now), "country": country, "by": {"$ne": me["_id"]},
          "reports.user_id": {"$ne": me["_id"]}}
     rows = await db.hire_jobs.find(q).sort("created_at", -1).limit(LIST_MAX * 3).to_list(LIST_MAX * 3)
@@ -272,7 +285,9 @@ async def for_creator(db, me_id: str) -> dict:
     people = await _people(db, rows)
     rows = [r for r in rows if people.get(r.get("by"))]
     ok, why = await _can_apply(db, me)
-    return {"jobs": [out(r, me["_id"], people, now) for r in rows], "can_apply": ok, "why": why}
+    can_post, why_post = _post_check(me)
+    return {"jobs": [out(r, me["_id"], people, now) for r in rows], "can_apply": ok, "why": why, "country": country,
+            "can_post": can_post, "why_post": why_post}
 
 
 async def _can_apply(db, me: dict) -> tuple:
@@ -396,6 +411,12 @@ async def pick(db, me_id: str, jid: str, creator_id: str) -> dict:
     if not r.modified_count:
         raise HTTPException(status_code=409, detail="This job isn't open")
     conv = await _open_chat(db, me, creator)
+    # Everyone else who applied hears it went to someone else (instead of waiting for ever).
+    for a in j.get("applicants") or []:
+        if a.get("user_id") != cid:
+            await _push_one(db, a["user_id"], "This job went to someone else",
+                            f"“{j['text'][:60]}” went to another creator. Keep an eye on Jobs for new ones.",
+                            {"type": "hire_not_picked", "job_id": str(j["_id"])})
     await _push_one(db, cid, "You got the job",
                     f"@{me.get('username') or 'Someone'} picked you to film “{j['text'][:60]}”. Agree on the details in messages.",
                     {"type": "hire_picked", "job_id": str(j["_id"]), "conversation_id": conv})

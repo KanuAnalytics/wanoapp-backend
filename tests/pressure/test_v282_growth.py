@@ -73,6 +73,8 @@ async def test_h3_who_can_post(client, db):
     assert (await _job(client, new)).status_code == 403
     _, nophone = await _person(db, phone_number=None, created_at=datetime.utcnow() - timedelta(days=10))
     assert (await _job(client, nophone)).status_code == 403
+    pre = (await client.get(f"{H}/jobs", headers=nophone)).json()     # told before typing anything
+    assert pre["can_post"] is False and "a month after joining" in pre["why_post"]
     _, oldnophone = await _person(db, phone_number=None)          # 60 days old: fine without a phone
     assert (await _job(client, oldnophone)).status_code == 201
     _, ok = await _person(db)
@@ -97,6 +99,7 @@ async def test_h4_full_job_flow_and_ratings_count_once(client, db, calls):
     await _approve_all(db)
     lst = (await client.get(f"{H}/jobs", headers=ch)).json()
     assert [j["id"] for j in lst["jobs"]] == [jid] and lst["can_apply"] is True
+    assert lst["can_post"] is True and lst["country"] == "UG"
     assert (await client.get(f"{H}/jobs", headers=lh)).json()["can_apply"] is False
     assert (await client.post(f"{H}/jobs/{jid}/apply", json={}, headers=lh)).status_code == 403
     assert (await client.post(f"{H}/jobs/{jid}/apply", json={}, headers=ph)).status_code in (403, 400)
@@ -111,8 +114,13 @@ async def test_h4_full_job_flow_and_ratings_count_once(client, db, calls):
     assert mine["applicants"][0]["id"] == creator and mine["applicants"][0]["note"] == "I film food every week"
     # Only someone who applied can be picked.
     assert (await client.post(f"{H}/jobs/{jid}/pick", json={"creator_id": lazy}, headers=ph)).status_code == 404
+    other, other_h = await _person(db, expo_push_tokens=["ExponentPushToken[other]"])
+    await make_video(db, other)
+    assert (await client.post(f"{H}/jobs/{jid}/apply", json={}, headers=other_h)).status_code == 200
     r = await client.post(f"{H}/jobs/{jid}/pick", json={"creator_id": creator}, headers=ph)
     assert r.status_code == 200 and r.json()["conversation_id"]
+    told = [c for c in calls["pushes"] if "ExponentPushToken[other]" in str(c)]
+    assert told and "went to another creator" in str(told[-1])          # the others aren't left waiting
     conv = await db.conversations.find_one({"_id": ObjectId(r.json()["conversation_id"])})
     assert conv["state"] == "active"                             # a chat, not a request
     # Old video, someone else's video: refused.
@@ -262,14 +270,63 @@ async def test_c1_countries_and_country_feed(client, db):
     assert (await client.get("/api/v1/feed-tune/countries")).status_code == 404
     assert (await client.get("/api/v1/feed/?country=UG", headers=h)).status_code == 404
     await _on(db, country_hop=1)
-    c, _ = await _person(db)
-    for _ in range(20):
-        await make_video(db, c, country="UG", isReadyToStream=True)
-    ke = [await make_video(db, (await _person(db))[0], country="KE", isReadyToStream=True) for _ in range(3)]
+    # Uganda: 6 creators, 4 posts each -> listed.
+    for _ in range(6):
+        c, _ = await _person(db)
+        for _ in range(4):
+            await make_video(db, c, country="ug", isReadyToStream=True)
+    # Ghana: one account made 30 posts -> its feed would be nearly empty, not listed.
+    g, _ = await _person(db, localization={"country": "gh"})
+    for _ in range(30):
+        await make_video(db, g, country="GH", isReadyToStream=True)
+    ke = [await make_video(db, (await _person(db, localization={"country": "ke"}))[0], country="KE", isReadyToStream=True)
+          for _ in range(3)]
     got = (await client.get("/api/v1/feed-tune/countries")).json()["countries"]
-    assert [x["code"] for x in got] == ["UG"] and got[0]["name"] == "Uganda"
+    assert [x["code"] for x in got] == ["UG"] and got[0]["name"] == "Uganda" and got[0]["creators"] == 6
     assert (await client.get("/api/v1/feed/?country=XX", headers=h)).status_code == 400
     r = await client.get("/api/v1/feed/?country=KE&limit=20", headers=h)
     assert r.status_code == 200
     got_ids = {v.get("id") or v.get("_id") for v in r.json()}
     assert got_ids == set(ke), r.json()[:1]
+
+
+async def test_c2_posts_stamped_ng_by_default_stay_out_of_nigeria(client, db):
+    from app.services import feed_tune
+    feed_tune.clear_cache()
+    await _on(db, country_hop=1)
+    _, h = await _person(db)
+    nocountry, _ = await _person(db, localization={})
+    real, _ = await _person(db, localization={"country": "ng"})
+    old = await make_video(db, nocountry, country="NG")       # the old default
+    mine = await make_video(db, real, country="ng")
+    r = await client.get("/api/v1/feed/?country=NG&limit=20", headers=h)
+    assert {v.get("id") or v.get("_id") for v in r.json()} == {mine}
+
+
+async def test_t3_topics_from_words_when_there_is_no_category(db):
+    from app.services import feed_tune
+    assert feed_tune.topics_of({"category": "faith", "description": "funny skit"}) == {"faith"}
+    assert feed_tune.topics_of({"description": "Funny skit with my brother 😂"}) == {"comedy"}
+    assert feed_tune.topics_of({"hashtags": ["Amapiano"], "description": ""}) == {"music"}
+    assert feed_tune.topics_of({"description": "good morning"}) == set()
+    c, _ = await _person(db)
+    a = ObjectId(await make_video(db, c, description="Sunday church service highlights"))
+    b = ObjectId(await make_video(db, c, description="My funniest prank yet"))
+    queues = {"personal": [{"_id": a}, {"_id": b}]}
+    await feed_tune.apply(db, queues, {"more": [], "less": ["faith"], "countries": []})
+    assert [d["_id"] for d in queues["personal"]] == [b]
+
+
+async def test_s3_sixth_post_is_not_a_starter_even_if_earlier_ones_were_watched(db):
+    from app.services import creators
+    creators.clear_cache()
+    await db.config.insert_one({"features": {"starter_boost": True}})
+    c, _ = await _person(db)
+    now = datetime.now(timezone.utc)
+    ids = [ObjectId(await make_video(db, c, created_at=now - timedelta(hours=20 - i))) for i in range(6)]
+    # The viewer already watched the first five: only the 6th is a candidate.
+    docs = await creators.first_viewers(db, ids[:5], None, "UG")
+    assert [d["_id"] for d in docs] == [ids[5]]
+    assert await creators.starter_ids(db, docs) == set()
+    assert await creators.is_starter(db, ids[4], ObjectId(c)) is True
+    assert await creators.is_starter(db, ids[5], ObjectId(c)) is False

@@ -88,34 +88,70 @@ async def starter_on(db) -> bool:
     return _starter_switch[1]
 
 
-async def starter_posts(db, creator_ids) -> Dict[ObjectId, set]:
-    """Each creator's first STARTER_POSTS public posts (only creators with a known birthday)."""
+async def _known_birthday(db, creator_ids) -> set:
     now = time.monotonic()
-    out: Dict[ObjectId, set] = {}
-    todo = []
+    out, todo = set(), []
     for c in {c for c in creator_ids if isinstance(c, ObjectId)}:
         hit = _starter_cache.get(c)
         if hit and now - hit[0] < STARTER_CACHE_SECONDS:
-            out[c] = hit[1]
+            if hit[1]:
+                out.add(c)
         else:
             todo.append(c)
     if todo:
         known = {u["_id"] async for u in db.users.find(
             {"_id": {"$in": todo}, "date_of_birth": {"$type": "date"}}, {"_id": 1})}
         for c in todo:
-            ids = set()
-            if c in known:
-                ids = {d["_id"] async for d in db.videos.find({"creator_id": c, **_showable()}, {"_id": 1}
-                                                              ).sort([("created_at", 1), ("_id", 1)]).limit(STARTER_POSTS)}
-            _starter_cache[c] = (now, ids)
-            out[c] = ids
+            _starter_cache[c] = (now, c in known)
+        out |= known
+    return out
+
+
+async def starter_ids(db, docs: List[dict]) -> set:
+    """Which of these new posts are among their creator's first STARTER_POSTS
+    public posts. Two queries for any number of creators (it runs on For You
+    pages): who has a known birthday (cached), and how many public posts each
+    made before the oldest of these posts."""
+    docs = [d for d in docs if isinstance(d.get("creator_id"), ObjectId) and isinstance(d.get("created_at"), datetime)]
+    if not docs:
+        return set()
+    known = await _known_birthday(db, [d["creator_id"] for d in docs])
+    docs = [d for d in docs if d["creator_id"] in known]
+    if not docs:
+        return set()
+    creators = list({d["creator_id"] for d in docs})
+    oldest = min(_naive(d["created_at"]) for d in docs)
+    before = {r["_id"]: r["n"] async for r in db.videos.aggregate([
+        {"$match": {"creator_id": {"$in": creators}, **_showable(), "created_at": {"$lt": oldest}}},
+        {"$group": {"_id": "$creator_id", "n": {"$sum": 1}}},
+    ])}
+    # Every public post since then, including any this viewer already watched
+    # (left out of `docs`), so the 1st..5th are counted right.
+    window = await db.videos.find({"creator_id": {"$in": [c for c in creators if before.get(c, 0) < STARTER_POSTS]},
+                                   **_showable(), "created_at": {"$gte": oldest}},
+                                  {"creator_id": 1, "created_at": 1}).sort([("created_at", 1), ("_id", 1)]
+                                                                         ).to_list(length=STARTER_POSTS * len(creators) + 500)
+    seen: Dict[ObjectId, int] = {}
+    out = set()
+    for d in sorted(window, key=lambda d: (_naive(d["created_at"]), d["_id"])):
+        c = d["creator_id"]
+        if before.get(c, 0) + seen.get(c, 0) < STARTER_POSTS:
+            out.add(d["_id"])
+        seen[c] = seen.get(c, 0) + 1
     return out
 
 
 async def is_starter(db, video_id: ObjectId, creator: ObjectId) -> bool:
-    if not await starter_on(db):
+    if not await starter_on(db) or creator not in await _known_birthday(db, [creator]):
         return False
-    return video_id in (await starter_posts(db, [creator])).get(creator, set())
+    v = await db.videos.find_one({"_id": video_id}, {"created_at": 1})
+    if not v or not isinstance(v.get("created_at"), datetime):
+        return False
+    older = await db.videos.count_documents({"creator_id": creator, **_showable(),
+                                             "$or": [{"created_at": {"$lt": v["created_at"]}},
+                                                     {"created_at": v["created_at"], "_id": {"$lt": video_id}}]},
+                                            limit=STARTER_POSTS)
+    return older < STARTER_POSTS
 
 
 def _now():
@@ -398,14 +434,14 @@ async def first_viewers(db, excluded_oids: List[ObjectId], own: Optional[ObjectI
             if created > cutoff:
                 young.add(u["_id"])
 
-    starters: Dict[ObjectId, set] = {}
+    starters: set = set()
     if await starter_on(db):
-        starters = await starter_posts(db, [d.get("creator_id") for d in kept])
+        starters = await starter_ids(db, docs)
     vc = (viewer_country or "").upper()
     testing, boosted = [], []
     for d in kept:
         s = (streak.get(d.get("creator_id")) or {}).get("current", 0)
-        starter = d["_id"] in starters.get(d.get("creator_id"), set())
+        starter = d["_id"] in starters
         stage, score = _stage(reach.get(d["_id"], {}), s, d.get("creator_id") in young, starter)
         if stage is None:
             continue

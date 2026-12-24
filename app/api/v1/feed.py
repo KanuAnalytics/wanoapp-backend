@@ -363,6 +363,15 @@ async def get_feed(
             await creator_push.require(db, feed_tune.HOP_SWITCH)
             match_conditions["country"] = {"$in": [feed_tune.country_param(country),
                                                    feed_tune.country_param(country).lower()]}
+            # Posts from creators with no country saved were stamped "NG" by default.
+            unknown = await feed_tune.unknown_country_creators(db)
+            if unknown:
+                cid = match_conditions.get("creator_id")
+                if isinstance(cid, dict) and "$nin" in cid:
+                    match_conditions["creator_id"] = {"$nin": list(cid["$nin"]) + unknown}
+                else:
+                    match_conditions["$and"] = list(match_conditions.get("$and") or []) + [
+                        {"creator_id": {"$nin": unknown}}]
 
         # sorted_by lands straight in $sort, so an unrecognised field name means an
         # unindexed in-memory sort (capped at 32MB). Fall back to created_at instead.

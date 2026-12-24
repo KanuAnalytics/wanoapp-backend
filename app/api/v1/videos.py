@@ -551,7 +551,9 @@ async def create_video(
             "fps": 30.0,
             "file_size": 10000000
         },
-        "country": user.get("localization", {}).get("country", "NG"),
+        # The creator's country, or none: it used to say "NG" for anyone without
+        # one, so their posts showed up as Nigeria's (country_hop, trending).
+        "country": (user.get("localization") or {}).get("country") or None,
         "language": user.get("localization", {}).get("languages", ["en"])[0]
     }
     

@@ -176,7 +176,9 @@ async def create_video_post(
         "report_count": 0,
         "is_remix": bool(reply_to),
         "remix_count": 0,
-        "country": user.get("localization", {}).get("country", "NG"),
+        # The creator's country, or none: it used to say "NG" for anyone without
+        # one, so their posts showed up as Nigeria's (country_hop, trending).
+        "country": (user.get("localization") or {}).get("country") or None,
         "language": user.get("localization", {}).get("languages", ["en"])[0]
     }
 

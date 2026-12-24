@@ -539,7 +539,7 @@ const RENDER = {
       el("div", { class: "card" }, r.jobs.length ? el("table", {}, el("tbody", {}, ...r.jobs.map((j) => el("tr", {},
         el("td", {},
           el("div", { class: "row small", style: "margin-bottom: 6px;" },
-            el("span", { class: "pill " + (j.state === "review" ? "amber" : "grey"), text: j.state === "review" ? "Waiting" : j.state }),
+            el("span", { class: "pill " + (j.state === "review" ? "amber" : "grey"), text: ({ review: "Waiting", open: "Open", picked: "Creator picked", done: "Done", closed: "Closed" })[j.state] || j.state }),
             j.hidden ? el("span", { class: "pill amber", text: "Hidden" }) : null,
             el("span", { class: "muted", text: `@${j.by || "?"} · ${j.place || j.country || ""} · ${num(j.applicants)} applied · ${num(j.reports)} reports` })),
           el("div", { style: "font-weight: 600;", text: j.text }),
