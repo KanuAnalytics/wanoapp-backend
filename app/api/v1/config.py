@@ -125,7 +125,10 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 "groups_polish",
                 # 2.3.78 (239): app error reports (message and stack only)
                 "error_reports",
-                "tv_redesign")
+                "tv_redesign",
+                # Dec 2026, app 2.3.82 (growth): hire a creator, a guaranteed audience for new creators,
+                # invite points only once the friend posts, tune your feed, hop between countries
+                "hire", "starter_boost", "invite_posted", "feed_tune", "country_hop")
 
 
 @router.get("/features")

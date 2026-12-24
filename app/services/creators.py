@@ -54,11 +54,68 @@ NEW_ACCOUNT_HOURS = 24      # creators younger than this get a smaller test
 NEW_ACCOUNT_TEST = 10
 NEW_ACCOUNT_BOOST_CAP = 100
 
+# "starter_boost" switch (app 2.3.82): a creator's first STARTER_POSTS public
+# posts get a first audience of STARTER_AUDIENCE For You viewers (instead of 10
+# for an account under a day old, or 30), go first among new posts, and go to
+# viewers in the creator's own country first. Only creators with a known
+# birthday (bots rarely pass the birthday step). It is still a test: posts
+# people skip drop out after it, and the extra viewers are real For You
+# viewers who can scroll on, so it can't be farmed for anything but a fair
+# first look. Points still need the monthly posting days to lock in.
+STARTER_POSTS = 5
+STARTER_AUDIENCE = 50
+STARTER_CACHE_SECONDS = 600
+_starter_cache: Dict[ObjectId, tuple] = {}
+_starter_switch: list = [0.0, False]
+
 _streak_cache: Dict[tuple, tuple] = {}
 
 
 def clear_cache():
     _streak_cache.clear()
+    _starter_cache.clear()
+    _starter_switch[0] = 0.0
+
+
+async def starter_on(db) -> bool:
+    if time.monotonic() - _starter_switch[0] > 30:
+        from app.services import features
+        try:
+            _starter_switch[1] = (await features.current(db)).get("starter_boost") is True
+        except Exception:
+            _starter_switch[1] = False
+        _starter_switch[0] = time.monotonic()
+    return _starter_switch[1]
+
+
+async def starter_posts(db, creator_ids) -> Dict[ObjectId, set]:
+    """Each creator's first STARTER_POSTS public posts (only creators with a known birthday)."""
+    now = time.monotonic()
+    out: Dict[ObjectId, set] = {}
+    todo = []
+    for c in {c for c in creator_ids if isinstance(c, ObjectId)}:
+        hit = _starter_cache.get(c)
+        if hit and now - hit[0] < STARTER_CACHE_SECONDS:
+            out[c] = hit[1]
+        else:
+            todo.append(c)
+    if todo:
+        known = {u["_id"] async for u in db.users.find(
+            {"_id": {"$in": todo}, "date_of_birth": {"$type": "date"}}, {"_id": 1})}
+        for c in todo:
+            ids = set()
+            if c in known:
+                ids = {d["_id"] async for d in db.videos.find({"creator_id": c, **_showable()}, {"_id": 1}
+                                                              ).sort([("created_at", 1), ("_id", 1)]).limit(STARTER_POSTS)}
+            _starter_cache[c] = (now, ids)
+            out[c] = ids
+    return out
+
+
+async def is_starter(db, video_id: ObjectId, creator: ObjectId) -> bool:
+    if not await starter_on(db):
+        return False
+    return video_id in (await starter_posts(db, [creator])).get(creator, set())
 
 
 def _now():
@@ -89,7 +146,9 @@ def _showable() -> dict:
             "status": {"$nin": ["scheduled", "publishing", "cancelled"]}}
 
 
-def test_audience(streak: int, new_account: bool = False) -> int:
+def test_audience(streak: int, new_account: bool = False, starter: bool = False) -> int:
+    if starter:
+        return STARTER_AUDIENCE
     if new_account:
         return NEW_ACCOUNT_TEST
     return STREAK_TEST_AUDIENCE if streak >= STREAK_MIN else TEST_AUDIENCE
@@ -183,16 +242,18 @@ async def _maybe_tell_creator(db, video_id: ObjectId, reach: dict) -> None:
         created = created if created.tzinfo else created.replace(tzinfo=timezone.utc)
         young = created > _now() - timedelta(hours=NEW_ACCOUNT_HOURS)
     s = ((await streaks(db, [creator])).get(creator) or {}).get("current", 0)
-    audience = test_audience(s, young)
+    starter = await is_starter(db, video_id, creator)
+    audience = test_audience(s, young, starter)
     if _num(reach.get("fy_views")) < audience:
         return
     claimed = await db.video_reach.update_one({"_id": video_id, "tip_sent": {"$ne": True}},
                                               {"$set": {"tip_sent": True}})
     if not claimed.modified_count:
         return
-    stage, _ = _stage(reach, s, young)
+    stage, _ = _stage(reach, s, young, starter)
     from app.services import growth_notifications
-    await growth_notifications.first_viewers_result(db, video_id, reach, stage == "boost", audience)
+    await growth_notifications.first_viewers_result(db, video_id, reach, stage == "boost", audience,
+                                                    starter=starter)
 
 
 async def record_engagement(db, creator, kind: str) -> None:
@@ -270,12 +331,12 @@ def next_milestone(current: int) -> Optional[int]:
 
 # ---------------------------------------------------------------- first viewers
 
-def _stage(reach: dict, streak: int, new_account: bool = False):
+def _stage(reach: dict, streak: int, new_account: bool = False, starter: bool = False):
     imp = _num(reach.get("impressions"))
     seen = _num(reach.get("fy_views"))
     psum = _num(reach.get("fy_portion_sum"))
     fin = _num(reach.get("fy_finished"))
-    cap = test_audience(streak, new_account)
+    cap = test_audience(streak, new_account, starter)
     if seen < cap:
         # Served over and over with nobody scrolling to it: let it go.
         return ("test", 0.0) if imp < IMPRESSION_CEILING * cap else (None, 0.0)
@@ -286,7 +347,8 @@ def _stage(reach: dict, streak: int, new_account: bool = False):
     return None, 0.0
 
 
-async def first_viewers(db, excluded_oids: List[ObjectId], own: Optional[ObjectId]) -> List[dict]:
+async def first_viewers(db, excluded_oids: List[ObjectId], own: Optional[ObjectId],
+                        viewer_country: Optional[str] = None) -> List[dict]:
     """Candidates for For You's "fresh" slots, best first. Each doc has
     creator_id, created_at, stage ("test" or "boost")."""
     now = _now()
@@ -300,7 +362,7 @@ async def first_viewers(db, excluded_oids: List[ObjectId], own: Optional[ObjectI
     q.update(not_flagged())     # one trusted report pauses first viewers
     from app.services.post_writing import NOT_POLITICAL
     q.update(NOT_POLITICAL)     # politics: allowed, not promoted
-    docs = await db.videos.find(q, {"creator_id": 1, "created_at": 1}).sort(
+    docs = await db.videos.find(q, {"creator_id": 1, "created_at": 1, "country": 1}).sort(
         [("created_at", -1), ("_id", -1)]).limit(CANDIDATE_LIMIT).to_list(length=CANDIDATE_LIMIT)
 
     # Posts boosted with Wano points are always "paid" (so their viewers don't
@@ -336,16 +398,23 @@ async def first_viewers(db, excluded_oids: List[ObjectId], own: Optional[ObjectI
             if created > cutoff:
                 young.add(u["_id"])
 
+    starters: Dict[ObjectId, set] = {}
+    if await starter_on(db):
+        starters = await starter_posts(db, [d.get("creator_id") for d in kept])
+    vc = (viewer_country or "").upper()
     testing, boosted = [], []
     for d in kept:
         s = (streak.get(d.get("creator_id")) or {}).get("current", 0)
-        stage, score = _stage(reach.get(d["_id"], {}), s, d.get("creator_id") in young)
+        starter = d["_id"] in starters.get(d.get("creator_id"), set())
+        stage, score = _stage(reach.get(d["_id"], {}), s, d.get("creator_id") in young, starter)
         if stage is None:
             continue
         d = {**d, "stage": stage}
         if stage == "test":
             r = reach.get(d["_id"], {})
-            testing.append(((_num(r.get("fy_views")), _num(r.get("impressions"))), _naive(d["created_at"]), d))
+            # Starter posts first, and first of all to viewers in the creator's own country.
+            first = (0 if starter and vc and (d.get("country") or "").upper() == vc else 1 if starter else 2)
+            testing.append(((first, _num(r.get("fy_views")), _num(r.get("impressions"))), _naive(d["created_at"]), d))
         else:
             boosted.append((score, d))
     testing.sort(key=lambda t: (t[0], t[1]))

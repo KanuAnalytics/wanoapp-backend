@@ -18,7 +18,7 @@ import hashlib
 import re
 import secrets
 from datetime import datetime, timedelta
-from typing import List
+from typing import List, Optional
 
 from bson import ObjectId
 from fastapi import HTTPException
@@ -28,6 +28,14 @@ SALT = "wano-contacts-v1:"
 MATCH_MAX = 3000
 MATCHES_PER_DAY = 5
 INVITE_POINTS = 20
+# "invite_posted" switch (app 2.3.82): the inviter's points come only once the
+# friend has posted a video that real people watched: POSTED_VIEWS counted views
+# (once per viewer, never the friend's or the inviter's own) within POSTED_DAYS
+# of joining. Worth more, since it's a real new creator: POSTED_POINTS.
+POSTED_SWITCH = "invite_posted"
+POSTED_VIEWS = 10
+POSTED_DAYS = 30
+POSTED_POINTS = 50
 INVITES_PER_MONTH = 20
 NEW_DAYS = 7
 _HEX = re.compile(r"^[0-9a-f]{64}$")
@@ -135,6 +143,9 @@ async def invite_code(db, me_id: str) -> dict:
                                   {"$set": {"invite_code": code}})
         code = (await db.users.find_one({"_id": ObjectId(me_id)}, {"invite_code": 1}))["invite_code"]
     from app.routes.share import _base
+    from app.services import creator_push
+    if await creator_push.on(db, POSTED_SWITCH):
+        return {"code": code, "link": f"{_base()}/invite/{code}", "points": POSTED_POINTS, "when": "posted"}
     return {"code": code, "link": f"{_base()}/invite/{code}", "points": INVITE_POINTS}
 
 
@@ -155,6 +166,13 @@ async def joined(db, me_id: str, code: str) -> dict:
         return {"counted": False}
     month = _now().strftime("%Y-%m")
     n = await db.invites.count_documents({"inviter": inviter["_id"], "month": month})
+    from app.services import creator_push
+    if await creator_push.on(db, POSTED_SWITCH):
+        # "invite_posted": the points wait until the friend's first post has real
+        # viewers (settle_invites), so making empty accounts earns nothing.
+        await db.invites.insert_one({"inviter": inviter["_id"], "joined": me["_id"], "month": month, "at": _now(),
+                                     "points": 0, "state": "waiting" if n < INVITES_PER_MONTH else "over_cap"})
+        return {"counted": True, "waiting": True}
     await db.invites.insert_one({"inviter": inviter["_id"], "joined": me["_id"], "month": month, "at": _now(),
                                  "points": INVITE_POINTS if n < INVITES_PER_MONTH else 0})
     if n < INVITES_PER_MONTH:
@@ -162,3 +180,50 @@ async def joined(db, me_id: str, code: str) -> dict:
         if await points._ledger(db, f"invite:{me['_id']}", inviter["_id"], "invite", INVITE_POINTS, _now()):
             await points._wallet(db, inviter["_id"], INVITE_POINTS)
     return {"counted": True}
+
+
+async def settle_invites(db, now: Optional[datetime] = None) -> dict:
+    """"invite_posted": pay the waiting invites whose friend has posted a watched video."""
+    from app.services import creator_push, points
+    from app.services.creators import _num, _showable
+    out = {"checked": 0, "paid": 0, "expired": 0}
+    if not await creator_push.on(db, POSTED_SWITCH):
+        return out
+    now = now or _now()
+    async for inv in db.invites.find({"state": "waiting"}).limit(500):
+        out["checked"] += 1
+        if inv.get("at") and inv["at"] < now - timedelta(days=POSTED_DAYS):
+            await db.invites.update_one({"_id": inv["_id"], "state": "waiting"}, {"$set": {"state": "expired"}})
+            out["expired"] += 1
+            continue
+        friend = await db.users.find_one({"_id": inv.get("joined"), "is_active": {"$ne": False},
+                                          "is_banned": {"$ne": True}}, {"username": 1})
+        if not friend:
+            continue
+        vids = [v["_id"] async for v in db.videos.find(
+            {"creator_id": friend["_id"], **_showable(), "moderation.state": {"$nin": ["held", "removed"]}},
+            {"_id": 1}).limit(20)]
+        if not vids:
+            continue
+        best = 0.0
+        async for r in db.video_reach.find({"_id": {"$in": vids}}, {"views": 1}):
+            best = max(best, _num(r.get("views")))
+        if best < POSTED_VIEWS:
+            continue
+        claimed = await db.invites.update_one({"_id": inv["_id"], "state": "waiting"},
+                                              {"$set": {"state": "paid", "points": POSTED_POINTS, "paid_at": now}})
+        if not claimed.modified_count:
+            continue
+        if await points._ledger(db, f"invite:{friend['_id']}", inv["inviter"], "invite", POSTED_POINTS, now):
+            await points._wallet(db, inv["inviter"], POSTED_POINTS)
+        out["paid"] += 1
+        from app.services import growth_notifications as g
+        u = await db.users.find_one({"_id": inv["inviter"]}, {"expo_push_tokens": 1})
+        for tok in g._tokens(u or {}):
+            try:
+                await g._send_one(tok, f"@{friend.get('username') or 'Your friend'} posted a video people watched. "
+                                       f"You got {POSTED_POINTS} points for a boost.",
+                                  {"type": "invite_paid", "screen": "points"}, "Your invite paid off")
+            except Exception:
+                pass
+    return out

@@ -133,7 +133,7 @@ $("logout").addEventListener("click", () => logout());
 
 const PAGES = [
   ["overview", "Overview"], ["payouts", "Payouts"], ["pool", "Cash pool"], ["creators", "Creators"], ["paidcreators", "Paid creators"], ["political", "Political posts"],
-  ["kampala", "Kampala growth"], ["whatsapp", "WhatsApp"], ["moderation", "Reported posts"], ["messagereports", "Reported messages"], ["quickreports", "Reported quick posts"], ["commentreports", "Reported comments"], ["safety", "Safety record"], ["mod", "Moderation"], ["staff", "Staff"], ["team", "Wano Team"], ["whatsnew", "What's new"], ["groups", "Groups"], ["challenges", "Challenges"], ["picks", "Wano Picks"], ["studio", "Studio"], ["music", "Music library"], ["cities", "Cities"], ["categories", "Categories"], ["films", "Film submissions"], ["tvtitles", "Wano TV titles"], ["tvnumbers", "Wano TV numbers"], ["tvstrip", "Wano TV strip"], ["siteenq", "Website enquiries"], ["sitemail", "Mailing list"], ["sitedel", "Account deletion"], ["flyers", "Local flyers"], ["places", "Places"], ["failedups", "Failed uploads"], ["switches", "Feature switches"], ["updates", "Force update"], ["speed", "Speed"], ["storage", "Video storage"], ["log", "Activity log"],
+  ["kampala", "Kampala growth"], ["whatsapp", "WhatsApp"], ["moderation", "Reported posts"], ["messagereports", "Reported messages"], ["quickreports", "Reported quick posts"], ["commentreports", "Reported comments"], ["safety", "Safety record"], ["mod", "Moderation"], ["staff", "Staff"], ["team", "Wano Team"], ["whatsnew", "What's new"], ["groups", "Groups"], ["hirejobs", "Hire jobs"], ["challenges", "Challenges"], ["picks", "Wano Picks"], ["studio", "Studio"], ["music", "Music library"], ["cities", "Cities"], ["categories", "Categories"], ["films", "Film submissions"], ["tvtitles", "Wano TV titles"], ["tvnumbers", "Wano TV numbers"], ["tvstrip", "Wano TV strip"], ["siteenq", "Website enquiries"], ["sitemail", "Mailing list"], ["sitedel", "Account deletion"], ["flyers", "Local flyers"], ["places", "Places"], ["failedups", "Failed uploads"], ["switches", "Feature switches"], ["updates", "Force update"], ["speed", "Speed"], ["storage", "Video storage"], ["log", "Activity log"],
 ];
 let current = "overview";
 const counts = {};
@@ -166,6 +166,11 @@ const ACTION_TEXT = { none: "Nothing (just the message)", quick_post: "Make a qu
   challenges: "Challenges (app 2.3.60+)", challenge: "One challenge (app 2.3.60+)",
   show_me: "Show me (app 2.3.76+)", find_friends: "Find friends (app 2.3.76+)", groups: "Groups (app 2.3.76+)" };
 const FEATURES = {
+  hire: ["Hire a creator (app 2.3.82)", "Businesses and people post paid jobs (\"Film my restaurant, 50,000 UGX\"); creators 18+ in that country with at least one post apply; the poster picks one and a chat opens; the creator links the video; the poster confirms and both rate each other. Only accounts 7+ days old with a phone number post; their first 3 jobs wait in Hire jobs. Jobs asking for fees, airtime, mobile money, phone numbers or links are refused. Wano never holds or moves the money."],
+  starter_boost: ["New creators: a guaranteed first audience (app 2.3.82)", "A creator's first 5 posts are shown to 50 For You viewers (not 10 or 30), go first among new posts, and reach viewers in the creator's own country first. Only creators with a known birthday. It's still a test: posts people skip stop there. The creator gets \"N people on Wano watched your video\" with the real count. Server only; every app version."],
+  invite_posted: ["Invites pay when the friend posts (app 2.3.82)", "Invite points (50 instead of 20) come only when the invited friend posts a video that 10 people watched within 30 days, so empty accounts earn nothing. Points only, never cash. Needs Find friends."],
+  feed_tune: ["Tune my feed (app 2.3.82)", "People pick topics they want more or less of (and \"less politics\") and countries they like. For You drops the \"less\" topics and puts the \"more\" ones and those countries first among what it already picked: it never adds posts For You wouldn't show."],
+  country_hop: ["Hop between countries (app 2.3.82)", "A globe button on Home opens a list of countries; pick one to watch its newest posts, and hop to the next country from the top bar. Only countries with 20+ new posts in 14 days are listed."],
   music_plus: ["Music: preview, best part, artist credit (app 2.3.80+)", "In the sound list people hear a song before using it, pick which part plays (it starts at the chorus when Music library has it), and songs show the artist with a link to their Wano profile and streaming links. Credit artists in Music library first."],
   music_import: ["Music imports", "Admins can add M4A music and matching WebP covers. Existing tracks are never replaced. A post with a taken-down song is refused; a song the server can't find posts without music."],
   points: ["Wano points", "Creators earn points for real views on their posts."],
@@ -521,6 +526,27 @@ const RENDER = {
           el("button", { class: "btn secondary small", text: "Dismiss", onclick: (e) => decide(e.target, rep, "dismiss") }), " ",
           el("button", { class: "btn ghost-danger small", text: "Remove", onclick: (e) => decide(e.target, rep, "remove") })))))) :
         el("div", { class: "empty", text: "No reported messages." })));
+  },
+
+  async hirejobs(main) {
+    const r = await api("GET", "/hire/admin/jobs");
+    counts.hirejobs = r.waiting; drawNav();
+    const decide = async (btn, j, action) => {
+      if (await act(btn, () => api("POST", `/hire/admin/jobs/${encodeURIComponent(j.id)}`, { action }),
+        action === "remove" ? "Job removed" : "Job approved")) RENDER.hirejobs(main);
+    };
+    main.replaceChildren(...head("Hire jobs", "Paid jobs businesses post for creators (the Hire a creator switch, app 2.3.82). A poster's first 3 jobs wait here; three reports hide a job. Jobs asking for fees, airtime, mobile money, phone numbers or links are refused before they reach this page. Wano never handles the money."),
+      el("div", { class: "card" }, r.jobs.length ? el("table", {}, el("tbody", {}, ...r.jobs.map((j) => el("tr", {},
+        el("td", {},
+          el("div", { class: "row small", style: "margin-bottom: 6px;" },
+            el("span", { class: "pill " + (j.state === "review" ? "amber" : "grey"), text: j.state === "review" ? "Waiting" : j.state }),
+            j.hidden ? el("span", { class: "pill amber", text: "Hidden" }) : null,
+            el("span", { class: "muted", text: `@${j.by || "?"} · ${j.place || j.country || ""} · ${num(j.applicants)} applied · ${num(j.reports)} reports` })),
+          el("div", { style: "font-weight: 600;", text: j.text }),
+          el("div", { class: "muted small", text: `${num(j.pay)} ${j.currency}` })),
+        el("td", { style: "text-align: right; white-space: nowrap; vertical-align: top;" },
+          j.state === "review" || j.hidden ? el("button", { class: "btn secondary small", text: "Approve", onclick: (e) => decide(e.target, j, "approve") }) : null, " ",
+          el("button", { class: "btn ghost-danger small", text: "Remove", onclick: (e) => decide(e.target, j, "remove") })))))) : el("div", { class: "empty", text: "No jobs yet." })));
   },
 
   async quickreports(main) {

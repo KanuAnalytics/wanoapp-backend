@@ -226,11 +226,12 @@ async def _docs_for(db, ids: List[str], excluded: set) -> List[dict]:
     return [by_id[i] for i in ids if i in by_id]
 
 
-async def _fresh(db, excluded_oids, own) -> List[dict]:
+async def _fresh(db, excluded_oids, own, country=None) -> List[dict]:
     """New posts getting their first viewers (app/services/creators.py): the
-    least-seen first, then the ones people watched, streak creators higher."""
+    least-seen first, then the ones people watched, streak creators higher.
+    country: the viewer's, so new creators' first posts reach their own people first."""
     from app.services import creators
-    return (await creators.first_viewers(db, excluded_oids, own))[:60]
+    return (await creators.first_viewers(db, excluded_oids, own, country))[:60]
 
 
 async def _trending(db, excluded_oids, own, country=None) -> List[dict]:
@@ -269,6 +270,25 @@ _popular_cache: dict = {}
 
 def clear_cache():
     _popular_cache.clear()
+    _switches.clear()
+
+
+_switches: Dict[str, tuple] = {}
+
+
+async def _switch(db, key: str) -> bool:
+    """A feature switch, read at most every 30 s per server (For You runs on every page)."""
+    import time as _time
+    hit = _switches.get(key)
+    if hit and _time.monotonic() - hit[0] < 30:
+        return hit[1]
+    from app.services import features
+    try:
+        v = (await features.current(db)).get(key) is True
+    except Exception:
+        v = False
+    _switches[key] = (_time.monotonic(), v)
+    return v
 
 
 async def _popular_pool(db) -> List[dict]:
@@ -334,7 +354,7 @@ async def build_page(db, *, viewer: str, current_user: Optional[str], scenario: 
     user = {}
     if current_user and ObjectId.is_valid(current_user):
         user = await db.users.find_one({"_id": ObjectId(current_user)},
-                                       {"following": 1, "tags": 1, "localization": 1}) or {}
+                                       {"following": 1, "tags": 1, "localization": 1, "feed_tune": 1}) or {}
     following = [f for f in (user.get("following") or []) if isinstance(f, ObjectId)]
     own = ObjectId(current_user) if current_user and ObjectId.is_valid(current_user) else None
 
@@ -424,8 +444,8 @@ async def _assemble(db, page, ids, excluded: set, own, user: dict, following: li
     # Every source at the same time: they don't depend on each other.
     jobs = {"personal": _docs_for(db, ids, excluded) if ids else _popular_backup(db, excluded_oids, own)}
     if page.variant == "mix":
-        jobs["fresh"] = _fresh(db, excluded_oids, own)
         country = (user.get("localization") or {}).get("country")
+        jobs["fresh"] = _fresh(db, excluded_oids, own, country if isinstance(country, str) else None)
         if page.mix and isinstance(country, str) and country.upper() not in AFRICA:
             # Diaspora: what's trending among Wano's few viewers in London or
             # Houston isn't "home"; Wano-wide trending is closer to it.
@@ -442,6 +462,13 @@ async def _assemble(db, page, ids, excluded: set, own, user: dict, following: li
         if k in queues:
             queues[k] = [d for d in queues[k] if str(d["_id"]) not in claimed]
             claimed.update(str(d["_id"]) for d in queues[k])
+
+    # "feed_tune": what the viewer asked for more and less of.
+    if user.get("feed_tune"):
+        from app.services import feed_tune
+        tune = feed_tune.active(user)
+        if tune and await _switch(db, feed_tune.TUNE_SWITCH):
+            await feed_tune.apply(db, queues, tune)
 
     # Drop posts whose creator is banned or deleted.
     creator_ids = {d.get("creator_id") for q in queues.values() for d in q if d.get("creator_id")}

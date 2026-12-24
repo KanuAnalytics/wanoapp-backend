@@ -273,7 +273,8 @@ async def _creator_tip(db, creator_id, title: str, body: str, data: dict, now: d
     return True
 
 
-async def first_viewers_result(db, video_id: ObjectId, reach: dict, passed: bool, audience: int) -> None:
+async def first_viewers_result(db, video_id: ObjectId, reach: dict, passed: bool, audience: int,
+                               starter: bool = False) -> None:
     """Called once when a post finishes its first-viewer test."""
     now = _utcnow()
     video = await db.videos.find_one({"_id": video_id}, {"creator_id": 1})
@@ -282,6 +283,16 @@ async def first_viewers_result(db, video_id: ObjectId, reach: dict, passed: bool
     from app.services.creators import _num
     seen = _num(reach.get("fy_views")) or 1
     pct = round(100 * _num(reach.get("fy_portion_sum")) / seen)
+    if starter:
+        # "starter_boost": a creator's first posts. The number is the real count of
+        # For You viewers who scrolled to it, never a made-up one.
+        n = int(_num(reach.get("fy_views")))
+        body = (f"{n} people on Wano watched your video, {pct}% of it on average. "
+                + ("They stayed, so it's going to more people 🚀" if passed
+                   else "Keep going: your next video gets a fresh audience too."))
+        await _creator_tip(db, video.get("creator_id"), "People watched your video", body,
+                           {"video_id": str(video_id), "type": "first_viewers", "screen": "creator_stats"}, now)
+        return
     if passed:
         body = f"Your new video's first {audience} viewers watched {pct}% on average. It's being shown to more people 🚀"
     else:
@@ -553,6 +564,11 @@ async def _paid_creators(db):
     await paid_creators.run(db)
 
 
+async def _settle_invites(db):
+    from app.services import find_friends
+    return await find_friends.settle_invites(db)
+
+
 async def _purge_messages(db):
     from app.services import messages
     return await messages.purge_messages(db)
@@ -587,6 +603,7 @@ class GrowthLoop:
                        asyncio.create_task(self._every(3600, _purge_messages, "purge_messages")),
                        asyncio.create_task(self._every(1800, _comeback, "comeback_nudges")),
                        asyncio.create_task(self._every(1800, _paid_creators, "paid_creators")),
+                       asyncio.create_task(self._every(1800, _settle_invites, "settle_invites")),
                        asyncio.create_task(self._every(600, _winback_email, "winback_email")),
                        asyncio.create_task(self._every(1800, _winback_push, "winback_push"))]
 

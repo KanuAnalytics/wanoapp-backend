@@ -96,6 +96,10 @@ async def lifespan(app: FastAPI):
     await ensure_indexes(get_database())
     from app.services import show_me as _show_me
     await _show_me.ensure_indexes(get_database())  # Show me requests ("show_me" switch)
+    from app.services import hire as _hire
+    await _hire.ensure_indexes(get_database())  # Hire a creator ("hire" switch)
+    from app.services import feed_tune as _feed_tune
+    await _feed_tune.ensure_indexes(get_database())  # One country's feed ("country_hop" switch)
     from app.services import groups as _groups
     await _groups.ensure_indexes(get_database())  # Community groups ("groups" switch)
     from app.services import adoption as _adoption

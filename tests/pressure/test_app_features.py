@@ -17,7 +17,8 @@ KEYS = {"points", "boost", "earnings", "replies", "challenges", "sounds", "city"
         "status_share", "guest_first", "show_me", "find_friends", "status_link", "fast_open", "groups",
         "winback_email", "winback_push", "groups_staff", "groups_v2", "follow_nudge", "why_labels",
         "groups_safety", "groups_live", "settings_tidy",
-        "chat_media", "groups_more", "groups_prompt", "groups_roundup", "abuse_hash", "groups_polish", "error_reports", "tv_redesign", "music_plus"}
+        "chat_media", "groups_more", "groups_prompt", "groups_roundup", "abuse_hash", "groups_polish", "error_reports", "tv_redesign", "music_plus",
+        "hire", "starter_boost", "invite_posted", "feed_tune", "country_hop"}
 
 
 async def _features(client):

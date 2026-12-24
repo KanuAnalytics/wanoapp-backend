@@ -57,6 +57,10 @@ api_router.include_router(growth_router, prefix="/growth", tags=["growth"])
 api_router.include_router(comments_router, prefix="", tags=["comments"])
 from app.api.v1.show_me import router as show_me_router  # noqa: E402
 api_router.include_router(show_me_router, prefix="/show-me", tags=["show-me"])
+from app.api.v1.hire import router as hire_router  # noqa: E402
+api_router.include_router(hire_router, prefix="/hire", tags=["hire"])
+from app.api.v1.feed_tune import router as feed_tune_router  # noqa: E402
+api_router.include_router(feed_tune_router, prefix="/feed-tune", tags=["feed"])
 from app.api.v1.find_friends import router as find_friends_router  # noqa: E402
 api_router.include_router(find_friends_router, prefix="/find-friends", tags=["find-friends"])
 from app.api.v1.groups import router as groups_router  # noqa: E402

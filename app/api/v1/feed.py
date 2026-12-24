@@ -179,6 +179,7 @@ async def get_feed(
     include_own: bool = False,
     group_id: Optional[str] = Query(None, max_length=40),
     group_start: Optional[str] = Query(None, max_length=40),
+    country: Optional[str] = Query(None, max_length=2),
 ):
     """Get personalized video feed, videos from a specific user, or saved videos.
 
@@ -355,6 +356,13 @@ async def get_feed(
                     "political": {"$ne": True},
                 }
             )
+
+        if country is not None and not user_id:
+            # "country_hop" (app 2.3.82): one country's newest posts.
+            from app.services import creator_push, feed_tune
+            await creator_push.require(db, feed_tune.HOP_SWITCH)
+            match_conditions["country"] = {"$in": [feed_tune.country_param(country),
+                                                   feed_tune.country_param(country).lower()]}
 
         # sorted_by lands straight in $sort, so an unrecognised field name means an
         # unindexed in-memory sort (capped at 32MB). Fall back to created_at instead.
