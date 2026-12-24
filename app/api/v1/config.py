@@ -136,7 +136,10 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 "ui_alive",
                 # Dec 2026, app 2.3.82: creators coming over from other apps: bring your videos, watermark
                 # check, TikTok sign-in, fan link, Founding Creators, "How you earn" page
-                "bring_in", "mark_check", "tiktok_verify", "fan_link", "founding", "earn_page")
+                "bring_in", "mark_check", "tiktok_verify", "fan_link", "founding", "earn_page",
+                # Dec 2026, app 2.3.82: chats and profiles that feel like the big apps (one bubble color,
+                # owner posts as cards, "here now" in groups, link previews, one strong Follow button)
+                "chat_look")
 
 
 @router.get("/features")

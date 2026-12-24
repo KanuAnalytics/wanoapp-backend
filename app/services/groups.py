@@ -337,7 +337,22 @@ async def get(db, me_id: str, gid: str) -> dict:
         out["invite_link"] = _link(g)
     if m and m.get("state") == "member":   # 2.3.78 (238): "Say hi" only for someone who hasn't posted here
         out["posted"] = await db.group_messages.find_one({"group_id": g["_id"], "sender_id": me["_id"]}, {"_id": 1}) is not None
+        out["here_now"] = await here_now(db, g)
     return out
+
+
+HERE_MINUTES = 5
+
+
+async def here_now(db, g) -> Optional[int]:
+    """2.3.82 ("chat_look"): members who had this chat open in the last 5 minutes (opening it marks it read).
+    Only a count, never who; None when the switch is off or nobody else is around, so the app shows nothing."""
+    from app.services import creator_push
+    if not await creator_push.on(db, "chat_look"):
+        return None
+    n = await db.group_members.count_documents({"group_id": g["_id"], "state": "member",
+                                                "last_read": {"$gte": _now() - timedelta(minutes=HERE_MINUTES)}})
+    return n if n >= 2 else None
 
 
 async def join(db, me_id: str, *, gid: Optional[str] = None, code: Optional[str] = None) -> dict:
