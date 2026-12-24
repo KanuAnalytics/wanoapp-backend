@@ -19,7 +19,7 @@ KEYS = {"points", "boost", "earnings", "replies", "challenges", "sounds", "city"
         "groups_safety", "groups_live", "settings_tidy",
         "chat_media", "groups_more", "groups_prompt", "groups_roundup", "abuse_hash", "groups_polish", "error_reports", "tv_redesign", "music_plus",
         "hire", "starter_boost", "invite_posted", "feed_tune", "country_hop",
-        "business", "promote", "challenge_sponsor"}
+        "business", "promote", "challenge_sponsor", "ui_alive"}
 
 
 async def _features(client):

@@ -268,6 +268,7 @@ class UserWithDetailsResponse(BaseModel):
     can_unblock: Optional[bool] = None  # If current user has blocked this user
     tier: Optional[str] = None  # Creator milestone tier (app/services/milestones.py)
     home_ground: Optional[Dict[str, Any]] = None  # Representing (app/services/home_ground.py)
+    business: Optional[Dict[str, Any]] = None  # {"name", "category"}: a Wano-approved business ("business" switch)
     blocked: Optional[bool] = None  # If this user has blocked current user
     
     
@@ -1514,6 +1515,10 @@ async def get_user_complete(
     response_data["home_ground"] = _hg.place_label(user) if user.get("home_ground") else None
     if user.get("tier") in ("rising", "star", "gold", "legend"):
         response_data["tier"] = user["tier"]
+    if isinstance(user.get("business"), dict) and user["business"].get("state") == "approved":
+        from app.services import business as _biz
+        if await _biz.on(db):
+            response_data["business"] = _biz.label(user)
     return UserWithDetailsResponse(**response_data)
 
 @router.get("/{user_id}/raw", response_model=Dict[str, Any])

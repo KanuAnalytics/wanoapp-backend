@@ -319,3 +319,14 @@ async def test_m11_sponsored_challenges(client, db):
     _, kenyan = await _person(db, localization={"country": "ke"})
     assert (await client.get("/api/v1/challenges", headers=kenyan)).json() == []
     assert (await client.get("/api/v1/challenges?authenticated=false")).json() == []          # signed out: no country
+
+
+async def test_m12_business_label_on_profile(client, db):
+    await _on(db, business=1)
+    _, ah = await _admin(db)
+    uid, h = await _business(client, db, ah)
+    _, viewer = await _person(db)
+    prof = (await client.get(f"/api/v1/users/{uid}/complete", headers=viewer)).json()
+    assert prof["business"] == {"name": "Mama Rosa Kitchen", "category": "Food & restaurants"}
+    await client.post(f"{B}/admin/accounts/{uid}", json={"action": "pause", "reason": "x"}, headers=ah)
+    assert (await client.get(f"/api/v1/users/{uid}/complete", headers=viewer)).json().get("business") is None

@@ -131,7 +131,9 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 "hire", "starter_boost", "invite_posted", "feed_tune", "country_hop",
                 # Dec 2026 (money): business accounts and the Business plan, Promote (paid reach),
                 # sponsored challenges
-                "business", "promote", "challenge_sponsor")
+                "business", "promote", "challenge_sponsor",
+                # Dec 2026, app 2.3.82: the app answers every touch (press-in, light haptics, warm depth)
+                "ui_alive")
 
 
 @router.get("/features")
