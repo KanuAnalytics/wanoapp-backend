@@ -34,6 +34,11 @@ async def _job(client, h, text="Film a 30 second video of my restaurant's lunch 
     return await client.post(f"{H}/jobs", json={"text": text, "pay": pay, "currency": currency, **kw}, headers=h)
 
 
+async def _ready(db, *uids):
+    for u in uids:
+        await db.users.update_one({"_id": ObjectId(u)}, {"$set": {"hire_ready": {"state": "approved", "reel": []}}})
+
+
 async def _approve_all(db):
     await db.hire_jobs.update_many({"state": "review"}, {"$set": {"state": "open", "approved": True}})
 
@@ -90,8 +95,9 @@ async def test_h4_full_job_flow_and_ratings_count_once(client, db, calls):
     await _on(db, hire=1, messages=1)
     poster, ph = await _person(db)
     creator, ch = await _person(db)
-    lazy, lh = await _person(db)            # no posts yet
+    lazy, lh = await _person(db)            # not Hire-ready
     await make_video(db, creator)
+    await _ready(db, creator)
     r = await _job(client, ph)
     jid = r.json()["id"]
     # In review: nobody sees it.
@@ -116,6 +122,7 @@ async def test_h4_full_job_flow_and_ratings_count_once(client, db, calls):
     assert (await client.post(f"{H}/jobs/{jid}/pick", json={"creator_id": lazy}, headers=ph)).status_code == 404
     other, other_h = await _person(db, expo_push_tokens=["ExponentPushToken[other]"])
     await make_video(db, other)
+    await _ready(db, other)
     assert (await client.post(f"{H}/jobs/{jid}/apply", json={}, headers=other_h)).status_code == 200
     r = await client.post(f"{H}/jobs/{jid}/pick", json={"creator_id": creator}, headers=ph)
     assert r.status_code == 200 and r.json()["conversation_id"]
@@ -148,6 +155,7 @@ async def test_h5_blocked_other_country_and_reports(client, db):
     kenyan, kh = await _person(db, localization={"country": "ke"})
     for c in (blocked, kenyan):
         await make_video(db, c)
+    await _ready(db, blocked, kenyan)
     await db.users.update_one({"_id": ObjectId(poster)}, {"$push": {"blocked_users": ObjectId(blocked)}})
     jid = (await _job(client, ph)).json()["id"]
     await _approve_all(db)
@@ -167,6 +175,7 @@ async def test_h6_unpick_reopens_without_that_creator(client, db):
     _, ph = await _person(db)
     c1, h1 = await _person(db)
     await make_video(db, c1)
+    await _ready(db, c1)
     jid = (await _job(client, ph)).json()["id"]
     await _approve_all(db)
     await client.post(f"{H}/jobs/{jid}/apply", json={}, headers=h1)
@@ -330,3 +339,111 @@ async def test_s3_sixth_post_is_not_a_starter_even_if_earlier_ones_were_watched(
     assert await creators.starter_ids(db, docs) == set()
     assert await creators.is_starter(db, ids[4], ObjectId(c)) is True
     assert await creators.is_starter(db, ids[5], ObjectId(c)) is False
+
+
+# ------------------------------------------------------------------ Hire-ready
+async def _established(db, **kw):
+    """A creator who meets the default numbers: 60+ days, 20 videos on 8+ days in the
+    last 30, 5,000+ real views, 25%+ watched to the end, a proven post, a phone,
+    3+ videos in one category."""
+    uid, h = await _person(db, created_at=datetime.utcnow() - timedelta(days=90), **kw)
+    now = datetime.now(timezone.utc)
+    vids = []
+    for i in range(20):
+        v = await make_video(db, uid, created_at=now - timedelta(days=i % 10, hours=1), category="food_culture")
+        vids.append(v)
+        await db.video_reach.insert_one({"_id": ObjectId(v), "views": 300, "finished": 90,
+                                         "fy_views": 40 if i == 0 else 0, "fy_portion_sum": 24 if i == 0 else 0})
+    await db.creator_daily.insert_one({"_id": f"{uid}:x", "creator_id": ObjectId(uid),
+                                       "day": datetime.utcnow() - timedelta(days=2), "views": 6000, "shares": 30})
+    return uid, h, vids
+
+
+async def test_r1_checklist_reel_and_review(client, db, calls):
+    await _on(db, hire=1)
+    _, newbie_h = await _person(db)
+    st = (await client.get(f"{H}/ready", headers=newbie_h)).json()
+    assert st["state"] == "none" and st["can_send"] is False
+    assert any(i["key"] == "videos" and not i["ok"] for i in st["checklist"])
+    assert len(st["quality"]) == 5
+    assert (await client.post(f"{H}/ready/reel", json={"video_ids": []}, headers=newbie_h)).status_code == 403
+    uid, h, vids = await _established(db)
+    st = (await client.get(f"{H}/ready", headers=h)).json()
+    assert st["can_send"] is True, [i for i in st["checklist"] if not i["ok"]]
+    # Someone else's video, or only two: refused.
+    other, _ = await _person(db)
+    theirs = await make_video(db, other)
+    assert (await client.post(f"{H}/ready/reel", json={"video_ids": vids[:2] + [theirs]}, headers=h)).status_code == 422
+    assert (await client.post(f"{H}/ready/reel", json={"video_ids": vids[:2]}, headers=h)).status_code == 422
+    assert (await client.post(f"{H}/ready/reel", json={"video_ids": vids[:3]}, headers=h)).status_code == 200
+    assert (await client.post(f"{H}/ready/reel", json={"video_ids": vids[:3]}, headers=h)).status_code == 409
+    admin, ah = await _person(db, user_type="admin")
+    q = (await client.get(f"{H}/admin/reels", headers=ah)).json()
+    assert [r["user_id"] for r in q["reels"]] == [uid] and len(q["reels"][0]["reel"]) == 3
+    assert (await client.get(f"{H}/admin/reels", headers=h)).status_code == 403
+    # Decline needs the points that fell short; then 30 days before a new reel.
+    assert (await client.post(f"{H}/admin/reels/{uid}", json={"action": "decline"}, headers=ah)).status_code == 422
+    r = await client.post(f"{H}/admin/reels/{uid}", json={"action": "decline", "reasons": ["sound", "hook"]}, headers=ah)
+    assert r.status_code == 200
+    st = (await client.get(f"{H}/ready", headers=h)).json()
+    assert st["state"] == "declined" and st["can_send"] is False and st["retry_at"]
+    assert {x["key"] for x in st["reasons"]} == {"sound", "hook"}
+    await db.users.update_one({"_id": ObjectId(uid)}, {"$set": {"hire_ready.retry_at": datetime.utcnow() - timedelta(days=1)}})
+    assert (await client.post(f"{H}/ready/reel", json={"video_ids": vids[3:6]}, headers=h)).status_code == 200
+    assert (await client.post(f"{H}/admin/reels/{uid}", json={"action": "approve"}, headers=ah)).status_code == 200
+    assert (await client.get(f"{H}/ready", headers=h)).json()["state"] == "approved"
+
+
+async def test_r2_only_hire_ready_apply_and_pro_jobs_need_pro(client, db):
+    await _on(db, hire=1, messages=1)
+    _, ph = await _person(db)
+    uid, h, vids = await _established(db)
+    plain, plain_h = await _person(db)
+    await make_video(db, plain)
+    jid = (await _job(client, ph)).json()["id"]
+    pro_jid = (await _job(client, ph, text="Pro job: a full ad for our new phone shop opening", level="pro")).json()["id"]
+    await _approve_all(db)
+    lst = (await client.get(f"{H}/jobs", headers=plain_h)).json()
+    assert lst["can_apply"] is False and "Hire-ready" in lst["why"] and lst["ready"] == "none"
+    assert (await client.post(f"{H}/jobs/{jid}/apply", json={}, headers=plain_h)).status_code == 403
+    await _ready(db, uid)
+    assert (await client.post(f"{H}/jobs/{jid}/apply", json={}, headers=h)).status_code == 200
+    assert (await client.post(f"{H}/jobs/{pro_jid}/apply", json={}, headers=h)).status_code == 403   # not Pro yet
+    await db.users.update_one({"_id": ObjectId(uid)}, {"$set": {"followers_count": 1500, "hire_stats.up": 3}})
+    await db.creator_daily.insert_one({"_id": f"{uid}:y", "creator_id": ObjectId(uid),
+                                       "day": datetime.utcnow() - timedelta(days=1), "views": 30000})
+    assert (await client.post(f"{H}/jobs/{pro_jid}/apply", json={}, headers=h)).status_code == 200
+    # The business sees the show reel and real numbers.
+    one = (await client.get(f"{H}/jobs/{jid}", headers=ph)).json()
+    a = one["applicants"][0]
+    assert a["views_30"] >= 5000 and "finish_rate" in a and isinstance(a["reel"], list)
+
+
+async def test_r3_two_bad_ratings_pause_the_badge(client, db):
+    await _on(db, hire=1, messages=1)
+    _, ph = await _person(db)
+    uid, h, _ = await _established(db)
+    await _ready(db, uid)
+    for n in range(2):
+        jid = (await _job(client, ph, text=f"Film number {n} of our shop's opening week events")).json()["id"]
+        await _approve_all(db)
+        await client.post(f"{H}/jobs/{jid}/apply", json={}, headers=h)
+        await client.post(f"{H}/jobs/{jid}/pick", json={"creator_id": uid}, headers=ph)
+        v = await make_video(db, uid)
+        await client.post(f"{H}/jobs/{jid}/deliver", json={"video_id": v}, headers=h)
+        assert (await client.post(f"{H}/jobs/{jid}/done", json={"good": False, "on_time": False}, headers=ph)).status_code == 200
+    u = await db.users.find_one({"_id": ObjectId(uid)})
+    assert u["hire_ready"]["state"] == "paused" and u["hire_stats"]["late"] == 2
+    st = (await client.get(f"{H}/jobs", headers=h)).json()
+    assert st["can_apply"] is False and "looking at your recent jobs" in st["why"]
+
+
+async def test_r4_rules_editable_and_readout(client, db):
+    await _on(db, hire=1)
+    admin, ah = await _person(db, user_type="admin")
+    r = (await client.put(f"{H}/admin/rules", json={"videos": 10, "finish_rate": 0.3, "phone": False, "hack": 5,
+                                                     "views_30": -4}, headers=ah)).json()
+    assert r["videos"] == 10 and r["finish_rate"] == 0.3 and r["phone"] is False and "hack" not in r and r["views_30"] == 5000
+    await _established(db)
+    out = (await client.get(f"{H}/admin/readout", headers=ah)).json()
+    assert out["active_creators"] == 1 and out["meet_numbers"] == 1 and out["hire_ready"] == 0

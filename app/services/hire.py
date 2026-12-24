@@ -26,7 +26,7 @@ Pressure-tested rules:
 
 import re
 from datetime import datetime, timedelta
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from bson import ObjectId
 from fastapi import HTTPException
@@ -187,6 +187,7 @@ def out(job: dict, me: Optional[ObjectId], people: dict, now: Optional[datetime]
     o = {
         "id": str(job["_id"]), "text": job["text"], "pay": job["pay"], "currency": job["currency"],
         "place": _place_label(job), "country": job.get("country"), "state": state,
+        "level": job.get("level") or "ready",
         "mine": mine, "applied": bool(applied), "picked_me": bool(me and picked == me),
         "applicants_count": len(applicants),
         "poster": _person(poster) if poster else None,
@@ -222,7 +223,7 @@ async def _people(db, jobs: List[dict]) -> dict:
 
 
 # ------------------------------------------------------------------ posting
-async def create(db, me_id: str, *, text, pay, currency, place_id: Optional[str] = None) -> dict:
+async def create(db, me_id: str, *, text, pay, currency, place_id: Optional[str] = None, level: str = "ready") -> dict:
     from app.services import comment_guard, safe_mod, show_me
     await safe_mod.ensure_can(db, me_id, "post jobs")
     me = await _user(db, me_id)
@@ -233,7 +234,9 @@ async def create(db, me_id: str, *, text, pay, currency, place_id: Optional[str]
     t = check_text(text, await comment_guard._blocked_words(db))
     amount, cur = _pay(pay, currency)
     country = _country(me)
-    doc = {"text": t, "pay": amount, "currency": cur, "by": me["_id"], "created_at": _now(),
+    if level not in ("ready", "pro"):
+        raise HTTPException(status_code=422, detail="Pick who can apply")
+    doc = {"text": t, "pay": amount, "currency": cur, "by": me["_id"], "created_at": _now(), "level": level,
            "expires_at": _now() + timedelta(days=LIFE_DAYS), "applicants": [], "reports": [], "country": country}
     if place_id:
         from app.services import places
@@ -287,16 +290,18 @@ async def for_creator(db, me_id: str) -> dict:
     ok, why = await _can_apply(db, me)
     can_post, why_post = _post_check(me)
     return {"jobs": [out(r, me["_id"], people, now) for r in rows], "can_apply": ok, "why": why, "country": country,
-            "can_post": can_post, "why_post": why_post}
+            "can_post": can_post, "why_post": why_post, "ready": _ready(me).get("state") or "none"}
 
 
 async def _can_apply(db, me: dict) -> tuple:
     from app.services import show_me
-    from app.services.creators import _showable
     if not show_me.adult(me):
         return False, show_me.not_adult_text(me, "jobs")
-    if not await db.videos.find_one({"creator_id": me["_id"], **_showable()}, {"_id": 1}):
-        return False, "Post a video first so businesses can see your work"
+    st = _ready(me).get("state")
+    if st == "paused":
+        return False, "Wano is looking at your recent jobs before you apply again"
+    if st != "approved":
+        return False, "Become Hire-ready to apply: meet the checklist, then send Wano your 3 best videos"
     return True, None
 
 
@@ -333,6 +338,18 @@ async def one(db, me_id: str, jid: str) -> dict:
     o = out(j, me["_id"], people)
     if not involved:
         o["can_apply"], o["why"] = await _can_apply(db, me)
+    if o.get("applicants"):
+        # What the business decides on: the show reel and real numbers, not follower counts alone.
+        r = await rules(db)
+        for a in o["applicants"]:
+            uid = ObjectId(a["id"])
+            u = await db.users.find_one({"_id": uid}, {"hire_ready": 1, "followers_count": 1, "hire_stats": 1}) or {}
+            m = await metrics(db, uid)
+            a["views_30"], a["finish_rate"] = m["views_30"], m["finish_rate"]
+            a["pro"] = pro_ok(m, r, u)
+            a["reel"] = []
+            async for v in db.videos.find({"_id": {"$in": _ready(u).get("reel") or []}}, {"urls": 1}):
+                a["reel"].append({"id": str(v["_id"]), "thumbnail": (v.get("urls") or {}).get("thumbnail")})
     return o
 
 
@@ -364,6 +381,8 @@ async def apply(db, me_id: str, jid: str, note: str = "") -> dict:
         raise HTTPException(status_code=404, detail="This job has closed")
     if j["by"] == me["_id"]:
         raise HTTPException(status_code=400, detail="That's your own job")
+    if j.get("level") == "pro" and not pro_ok(await metrics(db, me["_id"]), await rules(db), me):
+        raise HTTPException(status_code=403, detail="This job is for Pro creators only")
     poster = await db.users.find_one({"_id": j["by"]}, {"blocked_users": 1, "blocked_by": 1})
     if not poster or show_me._blocked({**me}, {**poster, "_id": j["by"]}):
         raise HTTPException(status_code=404, detail="This job has closed")
@@ -492,18 +511,28 @@ async def deliver(db, me_id: str, jid: str, video_id: str) -> dict:
     return {"delivered": True}
 
 
-async def done(db, me_id: str, jid: str, good: bool) -> dict:
-    """The poster confirms and rates the creator. Counts once."""
+async def done(db, me_id: str, jid: str, good: bool, on_time: Optional[bool] = None) -> dict:
+    """The poster confirms and rates the creator (quality, and on time). Counts once.
+    PAUSE_AFTER_BAD quality thumbs-down since Wano approved them pause the badge."""
     me = await _user(db, me_id)
     j = await _mine(db, me, jid)
     if j.get("state") != "picked" or not j.get("video_id"):
         raise HTTPException(status_code=409, detail="The video isn't in yet")
     r = await db.hire_jobs.update_one({"_id": j["_id"], "state": "picked"},
                                       {"$set": {"state": "done", "done_at": _now(),
-                                                "rating_by_poster": 1 if good else -1}})
+                                                "rating_by_poster": 1 if good else -1,
+                                                **({"on_time": bool(on_time)} if on_time is not None else {})}})
     if r.modified_count:
-        await db.users.update_one({"_id": j["picked_id"]},
-                                  {"$inc": {"hire_stats.done": 1, f"hire_stats.{'up' if good else 'down'}": 1}})
+        incs = {"hire_stats.done": 1, f"hire_stats.{'up' if good else 'down'}": 1}
+        if on_time is not None:
+            incs[f"hire_stats.{'on_time' if on_time else 'late'}"] = 1
+        if not good:
+            incs["hire_ready.bad_since"] = 1
+        after = await db.users.find_one_and_update({"_id": j["picked_id"]}, {"$inc": incs}, return_document=True)
+        if not good and _ready(after or {}).get("state") == "approved" and \
+                _num(_ready(after or {}).get("bad_since")) >= PAUSE_AFTER_BAD:
+            await db.users.update_one({"_id": j["picked_id"], "hire_ready.state": "approved"},
+                                      {"$set": {"hire_ready.state": "paused", "hire_ready.paused_at": _now()}})
         await db.users.update_one({"_id": me["_id"]}, {"$inc": {"hire_stats.posted_done": 1}})
         await _push_one(db, j["picked_id"], "Job done", f"@{me.get('username') or 'They'} marked your video done. "
                         "Rate how it went.", {"type": "hire_done", "job_id": str(j["_id"])})
@@ -590,3 +619,304 @@ async def ensure_indexes(db):
     await db.hire_jobs.create_index([("country", 1), ("state", 1), ("created_at", -1)])
     await db.hire_jobs.create_index([("by", 1), ("created_at", -1)])
     await db.hire_jobs.create_index("applicants.user_id")
+
+
+# ------------------------------------------------------------------ Hire-ready (who may apply)
+# Two gates, chosen Dec 2026:
+#  1. Numbers, to send a show reel: an established, consistent creator whose
+#     videos people really watch (RULES, editable in Admin > Hire jobs > Rules).
+#  2. Wano watches the 3-video show reel against five points (QUALITY) and
+#     approves ("Hire-ready", may apply) or declines with the points that fell
+#     short; a declined creator can send a new reel after RETRY_DAYS.
+# Pro: Hire-ready plus PRO_* numbers and good ratings. A job can be "Pro only".
+# Two quality thumbs-down from businesses since approval pause the badge until
+# Wano looks again.
+
+QUALITY = [
+    ("original", "Original idea", "Their own concept, not a copy or a repost"),
+    ("hook", "The hook", "It grabs attention in the first 2 seconds"),
+    ("picture", "Clear picture", "Steady, well lit, in focus"),
+    ("sound", "Clean sound", "Voice and music clear, no wind or noise"),
+    ("story", "Tells a story", "A beginning, middle and end, even in 30 seconds"),
+]
+QUALITY_KEYS = [q[0] for q in QUALITY]
+RETRY_DAYS = 30
+REEL_SIZE = 3
+PAUSE_AFTER_BAD = 2
+DEFAULT_RULES = {
+    "account_days": 60, "videos": 20, "post_days_30": 8, "views_30": 5000, "finish_rate": 0.25,
+    "proven_post": True, "phone": True, "clean_days": 180, "category_posts": 3,
+    "pro_views_30": 30000, "pro_followers": 1000, "pro_good_jobs": 3,
+}
+# A post "passed with strangers": its first For You viewers stayed (creators._stage).
+PROVEN_MIN_FY, PROVEN_AVG, PROVEN_FINISH = 30, 0.4, 0.25
+
+
+async def rules(db) -> dict:
+    doc = await db.hire_rules.find_one({"_id": "rules"}) or {}
+    out = dict(DEFAULT_RULES)
+    for k, v in DEFAULT_RULES.items():
+        got = doc.get(k)
+        if isinstance(v, bool):
+            if isinstance(got, bool):
+                out[k] = got
+        elif isinstance(v, float):
+            if isinstance(got, (int, float)) and not isinstance(got, bool) and 0 <= got <= 1:
+                out[k] = float(got)
+        elif isinstance(got, int) and not isinstance(got, bool) and 0 <= got <= 10_000_000:
+            out[k] = got
+    return out
+
+
+async def set_rules(db, changes: dict) -> dict:
+    clean = {}
+    for k, v in (changes or {}).items():
+        if k not in DEFAULT_RULES:
+            continue
+        d = DEFAULT_RULES[k]
+        if isinstance(d, bool) and isinstance(v, bool):
+            clean[k] = v
+        elif isinstance(d, float) and isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1:
+            clean[k] = float(v)
+        elif isinstance(d, int) and not isinstance(d, bool) and isinstance(v, int) and not isinstance(v, bool) \
+                and 0 <= v <= 10_000_000:
+            clean[k] = v
+    if clean:
+        await db.hire_rules.update_one({"_id": "rules"}, {"$set": {**clean, "at": _now()}}, upsert=True)
+    return await rules(db)
+
+
+def _num(v) -> float:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and v > 0 else 0.0
+
+
+async def metrics(db, uid: ObjectId, now: Optional[datetime] = None) -> dict:
+    """What the rules look at, for one creator. All from Wano's own records:
+    views once per viewer and never the creator's own (creators.record_view)."""
+    from app.services.creators import _showable
+    now = now or _now()
+    since30 = now - timedelta(days=30)
+    u = await db.users.find_one({"_id": uid}) or {}
+    made = u.get("created_at")
+    made = made.replace(tzinfo=None) if isinstance(made, datetime) else None
+    vids = [v async for v in db.videos.find({"creator_id": uid, **_showable()},
+                                            {"created_at": 1, "category": 1, "shares_count": 1, "bookmarks_count": 1,
+                                             "urls": 1, "title": 1, "description": 1}).sort("created_at", -1).limit(500)]
+    days = {v["created_at"].replace(tzinfo=None).date() for v in vids
+            if isinstance(v.get("created_at"), datetime) and v["created_at"].replace(tzinfo=None) >= since30}
+    views30 = 0.0
+    shares30 = 0.0
+    async for d in db.creator_daily.find({"creator_id": uid, "day": {"$gte": since30}}, {"views": 1, "shares": 1}):
+        views30 += _num(d.get("views"))
+        shares30 += _num(d.get("shares"))
+    recent_ids = [v["_id"] for v in vids[:30]]
+    seen = fin = 0.0
+    proven = False
+    rewatch = 0.0
+    async for r in db.video_reach.find({"_id": {"$in": recent_ids}} if recent_ids else {"_id": None}):
+        seen += _num(r.get("views"))
+        fin += _num(r.get("finished"))
+        fy = _num(r.get("fy_views"))
+        if fy >= PROVEN_MIN_FY and (_num(r.get("fy_portion_sum")) / fy >= PROVEN_AVG
+                                    or _num(r.get("fy_finished")) / fy >= PROVEN_FINISH):
+            proven = True
+    if not proven and vids:
+        async for r in db.video_reach.find({"_id": {"$in": [v["_id"] for v in vids[30:200]]}, "fy_views": {"$gte": PROVEN_MIN_FY}}):
+            fy = _num(r.get("fy_views"))
+            if _num(r.get("fy_portion_sum")) / fy >= PROVEN_AVG or _num(r.get("fy_finished")) / fy >= PROVEN_FINISH:
+                proven = True
+                break
+    cats: Dict[str, int] = {}
+    for v in vids:
+        c = v.get("category")
+        if isinstance(c, str) and c:
+            cats[c] = cats.get(c, 0) + 1
+    top_cat = max(cats.items(), key=lambda kv: kv[1]) if cats else (None, 0)
+    rules_ = await rules(db)
+    clean_since = now - timedelta(days=rules_["clean_days"])
+    warned = await db.warnings.count_documents({"user": uid, "withdrawn": {"$ne": True}, "at": {"$gte": clean_since}})
+    limited = await db.mod_actions.count_documents({"target_user": uid, "kind": {"$in": ["limit", "suspend", "ban"]},
+                                                    "state": "done", "at": {"$gte": clean_since}})
+    copied = await db.videos.count_documents({"creator_id": uid, "originality.state": "rejected",
+                                              "originality.at": {"$gte": clean_since}})
+    clean = not (warned or limited or copied or u.get("is_banned") is True or (u.get("mod_state") or {}).get("state"))
+    saves = sum(_num(v.get("bookmarks_count")) for v in vids[:30])
+    return {
+        "account_days": int((now - made).days) if made else 0,
+        "videos": len(vids), "post_days_30": len(days), "views_30": int(views30),
+        "finish_rate": round(fin / seen, 3) if seen else 0.0,
+        "proven_post": proven, "phone": bool(u.get("phone_number")), "clean": clean,
+        "category": top_cat[0], "category_posts": top_cat[1],
+        "followers": int(_num(u.get("followers_count"))),
+        "good_jobs": int(_num(((u.get("hire_stats") or {}).get("up")))),
+        # For sorting the review queue only, never to approve anyone.
+        "shares_per_1k": round(1000 * shares30 / views30, 1) if views30 else 0.0,
+        "saves_per_1k": round(1000 * saves / seen, 1) if seen else 0.0,
+    }
+
+
+def checklist(m: dict, r: dict) -> List[dict]:
+    from app.services.points import ALL_CATEGORIES
+    pct = lambda x: f"{round(x * 100)}%"  # noqa: E731
+    items = [
+        ("account_days", "Account age", f"{m['account_days']} of {r['account_days']} days", m["account_days"] >= r["account_days"]),
+        ("videos", "Public videos", f"{m['videos']} of {r['videos']}", m["videos"] >= r["videos"]),
+        ("post_days_30", "Days you posted (last 30)", f"{m['post_days_30']} of {r['post_days_30']}", m["post_days_30"] >= r["post_days_30"]),
+        ("views_30", "Real views (last 30 days)", f"{m['views_30']:,} of {r['views_30']:,}", m["views_30"] >= r["views_30"]),
+        ("finish_rate", "Watched to the end", f"{pct(m['finish_rate'])} of {pct(r['finish_rate'])}", m["finish_rate"] >= r["finish_rate"]),
+    ]
+    if r["proven_post"]:
+        items.append(("proven_post", "A video Wano pushed to more people", "Done" if m["proven_post"] else "Not yet",
+                      m["proven_post"]))
+    if r["phone"]:
+        items.append(("phone", "Phone number on your account", "Done" if m["phone"] else "Add one in Settings", m["phone"]))
+    items.append(("clean", f"No warnings in the last {r['clean_days']} days", "Clean" if m["clean"] else "Not yet", m["clean"]))
+    if r["category_posts"]:
+        cat = ALL_CATEGORIES.get(m["category"] or "", None)
+        items.append(("category", "Your category", f"{cat} ({m['category_posts']} videos)" if cat else "Pick a category when you post",
+                      m["category_posts"] >= r["category_posts"]))
+    return [{"key": k, "label": l, "progress": p, "ok": ok} for k, l, p, ok in items]
+
+
+def _ready(u: dict) -> dict:
+    h = u.get("hire_ready")
+    return h if isinstance(h, dict) else {}
+
+
+def is_hire_ready(u: Optional[dict]) -> bool:
+    return _ready(u or {}).get("state") == "approved"
+
+
+def pro_ok(m: dict, r: dict, u: dict) -> bool:
+    return (is_hire_ready(u) and m["views_30"] >= r["pro_views_30"] and m["followers"] >= r["pro_followers"]
+            and m["good_jobs"] >= r["pro_good_jobs"])
+
+
+async def ready_status(db, me_id: str) -> dict:
+    """The creator's own view: the checklist, their badge and what they can do next."""
+    from app.services import show_me
+    me = await _user(db, me_id)
+    r = await rules(db)
+    m = await metrics(db, me["_id"])
+    items = checklist(m, r)
+    h = _ready(me)
+    state = h.get("state") or "none"
+    adult = show_me.adult(me)
+    retry_at = h.get("retry_at")
+    can_send = adult and all(i["ok"] for i in items) and state in ("none", "declined") and (
+        not isinstance(retry_at, datetime) or retry_at <= _now())
+    pro = pro_ok(m, r, me)
+    pro_items = [
+        {"key": "pro_views_30", "label": "Real views (last 30 days)", "progress": f"{m['views_30']:,} of {r['pro_views_30']:,}",
+         "ok": m["views_30"] >= r["pro_views_30"]},
+        {"key": "pro_followers", "label": "Followers", "progress": f"{m['followers']:,} of {r['pro_followers']:,}",
+         "ok": m["followers"] >= r["pro_followers"]},
+        {"key": "pro_good_jobs", "label": "Jobs rated 👍", "progress": f"{m['good_jobs']} of {r['pro_good_jobs']}",
+         "ok": m["good_jobs"] >= r["pro_good_jobs"]},
+    ]
+    return {"state": state, "adult": adult, "why_not_adult": None if adult else show_me.not_adult_text(me, "jobs"),
+            "checklist": items, "can_send": can_send,
+            "retry_at": retry_at.isoformat() + "Z" if isinstance(retry_at, datetime) and retry_at > _now() else None,
+            "reasons": [{"key": q[0], "label": q[1], "tip": q[2]} for q in QUALITY if q[0] in (h.get("reasons") or [])],
+            "quality": [{"key": q[0], "label": q[1], "tip": q[2]} for q in QUALITY],
+            "pro": pro, "pro_checklist": pro_items, "reel": [str(x) for x in h.get("reel") or []]}
+
+
+async def send_reel(db, me_id: str, video_ids: list) -> dict:
+    from app.services import safe_mod
+    from app.services.creators import _showable
+    await safe_mod.ensure_can(db, me_id, "send a show reel")
+    st = await ready_status(db, me_id)
+    if st["state"] == "waiting":
+        raise HTTPException(status_code=409, detail="Your show reel is with Wano already")
+    if st["state"] in ("approved", "paused"):
+        raise HTTPException(status_code=409, detail="You're already Hire-ready" if st["state"] == "approved"
+                            else "Wano is looking at your recent jobs")
+    if not st["can_send"]:
+        raise HTTPException(status_code=403, detail=st["why_not_adult"] or (
+            f"You can send a new show reel after {st['retry_at'][:10]}" if st["retry_at"]
+            else "Finish the checklist first"))
+    ids = []
+    for v in video_ids if isinstance(video_ids, list) else []:
+        if isinstance(v, str) and ObjectId.is_valid(v) and ObjectId(v) not in ids:
+            ids.append(ObjectId(v))
+    if len(ids) != REEL_SIZE:
+        raise HTTPException(status_code=422, detail=f"Pick your {REEL_SIZE} best videos")
+    me_oid = ObjectId(me_id)
+    n = await db.videos.count_documents({"_id": {"$in": ids}, "creator_id": me_oid, **_showable(),
+                                         "moderation.state": {"$nin": ["held", "removed"]},
+                                         "originality.state": {"$ne": "rejected"}})
+    if n != REEL_SIZE:
+        raise HTTPException(status_code=422, detail="Pick 3 of your own public videos")
+    await db.users.update_one({"_id": me_oid}, {"$set": {"hire_ready": {
+        "state": "waiting", "reel": ids, "sent_at": _now(), "reasons": [], "bad_since": 0}}})
+    return {"state": "waiting"}
+
+
+async def admin_reels(db) -> dict:
+    """The review queue, best signals first (signals only sort; Wano decides)."""
+    rows = []
+    async for u in db.users.find({"hire_ready.state": "waiting"}).limit(200):
+        m = await metrics(db, u["_id"])
+        reel = []
+        async for v in db.videos.find({"_id": {"$in": _ready(u).get("reel") or []}},
+                                      {"urls": 1, "title": 1, "description": 1}):
+            reel.append({"id": str(v["_id"]), "thumbnail": (v.get("urls") or {}).get("thumbnail"),
+                         "caption": (v.get("title") or v.get("description") or "")[:120]})
+        score = m["shares_per_1k"] + m["saves_per_1k"] + 100 * m["finish_rate"]
+        rows.append({"user_id": str(u["_id"]), "username": u.get("username"), "display_name": u.get("display_name"),
+                     "sent_at": _ready(u)["sent_at"].isoformat() + "Z" if isinstance(_ready(u).get("sent_at"), datetime) else None,
+                     "metrics": m, "reel": reel, "score": round(score, 1)})
+    rows.sort(key=lambda r: -r["score"])
+    return {"reels": rows, "quality": [{"key": q[0], "label": q[1], "tip": q[2]} for q in QUALITY]}
+
+
+async def admin_decide_reel(db, admin_id: str, uid: str, action: str, reasons: list) -> dict:
+    u = await db.users.find_one({"_id": _oid(uid)})
+    if not u or _ready(u).get("state") not in ("waiting", "paused"):
+        raise HTTPException(status_code=404, detail="Nothing to decide")
+    now = _now()
+    if action == "approve":
+        await db.users.update_one({"_id": u["_id"]}, {"$set": {"hire_ready.state": "approved", "hire_ready.decided_at": now,
+                                                               "hire_ready.by": admin_id, "hire_ready.reasons": [],
+                                                               "hire_ready.bad_since": 0}})
+        await _push_one(db, u["_id"], "You're Hire-ready", "Wano watched your show reel: you can now apply for paid jobs.",
+                        {"type": "hire_ready", "screen": "hire"})
+        return {"state": "approved"}
+    picked = [k for k in QUALITY_KEYS if k in (reasons or [])]
+    if not picked:
+        raise HTTPException(status_code=422, detail="Pick what fell short")
+    await db.users.update_one({"_id": u["_id"]}, {"$set": {"hire_ready.state": "declined", "hire_ready.decided_at": now,
+                                                           "hire_ready.by": admin_id, "hire_ready.reasons": picked,
+                                                           "hire_ready.retry_at": now + timedelta(days=RETRY_DAYS)}})
+    labels = ", ".join(q[1] for q in QUALITY if q[0] in picked)
+    await _push_one(db, u["_id"], "About your show reel", f"Not yet. Work on: {labels}. You can send a new reel in "
+                    f"{RETRY_DAYS} days.", {"type": "hire_ready", "screen": "hire"})
+    return {"state": "declined"}
+
+
+async def readout(db) -> dict:
+    """How many creators would meet the bar today (creators who posted in the last 30 days)."""
+    from app.services.creators import _showable
+    r = await rules(db)
+    since = _now() - timedelta(days=30)
+    ids = await db.videos.distinct("creator_id", {**_showable(), "created_at": {"$gte": since}})
+    counts = {"active_creators": 0, "meet_numbers": 0, "hire_ready": 0, "pro": 0, "waiting": 0}
+    near: Dict[str, int] = {}
+    for uid in ids[:3000]:
+        u = await db.users.find_one({"_id": uid})
+        if not u:
+            continue
+        counts["active_creators"] += 1
+        m = await metrics(db, uid)
+        items = checklist(m, r)
+        missing = [i["key"] for i in items if not i["ok"]]
+        if not missing:
+            counts["meet_numbers"] += 1
+        elif len(missing) == 1:
+            near[missing[0]] = near.get(missing[0], 0) + 1
+        st = _ready(u).get("state")
+        counts["hire_ready"] += st == "approved"
+        counts["waiting"] += st == "waiting"
+        counts["pro"] += pro_ok(m, r, u)
+    return {**counts, "one_short": near, "rules": r}

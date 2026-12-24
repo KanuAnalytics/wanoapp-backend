@@ -1,7 +1,7 @@
 """Hire a creator (app/services/hire.py). Everything is behind the "hire"
 switch; while it's off every route is 404."""
 
-from typing import Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
@@ -19,6 +19,7 @@ class JobIn(BaseModel):
     pay: StrictInt
     currency: StrictStr = Field(max_length=4)
     place_id: Optional[StrictStr] = Field(None, max_length=80)
+    level: Literal["ready", "pro"] = "ready"
 
 
 class ApplyIn(BaseModel):
@@ -41,6 +42,23 @@ class RateIn(BaseModel):
     good: StrictBool
 
 
+class DoneIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    good: StrictBool
+    on_time: Optional[StrictBool] = None
+
+
+class ReelIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    video_ids: List[StrictStr] = Field(max_length=6)
+
+
+class ReelDecideIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["approve", "decline"]
+    reasons: List[StrictStr] = Field(default_factory=list, max_length=5)
+
+
 class ReportIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: Literal["scam", "asks_money", "unsafe", "spam", "other"]
@@ -60,7 +78,7 @@ async def _db():
 @router.post("/jobs", status_code=201)
 async def post_job(body: JobIn, me: str = Depends(get_current_active_user)):
     return await svc.create(await _db(), me, text=body.text, pay=body.pay, currency=body.currency,
-                            place_id=body.place_id)
+                            place_id=body.place_id, level=body.level)
 
 
 @router.get("/jobs")
@@ -114,8 +132,8 @@ async def deliver(jid: str, body: DeliverIn, me: str = Depends(get_current_activ
 
 
 @router.post("/jobs/{jid}/done")
-async def done(jid: str, body: RateIn, me: str = Depends(get_current_active_user)):
-    return await svc.done(await _db(), me, jid, body.good)
+async def done(jid: str, body: DoneIn, me: str = Depends(get_current_active_user)):
+    return await svc.done(await _db(), me, jid, body.good, body.on_time)
 
 
 @router.post("/jobs/{jid}/rate")
@@ -131,6 +149,41 @@ async def report(jid: str, body: ReportIn, me: str = Depends(get_current_active_
 @router.get("/people/{uid}")
 async def person(uid: str, me: str = Depends(get_current_active_user)):
     return await svc.person(await _db(), uid)
+
+
+@router.get("/ready")
+async def ready(me: str = Depends(get_current_active_user)):
+    return await svc.ready_status(await _db(), me)
+
+
+@router.post("/ready/reel")
+async def send_reel(body: ReelIn, me: str = Depends(get_current_active_user)):
+    return await svc.send_reel(await _db(), me, body.video_ids)
+
+
+@router.get("/admin/reels")
+async def admin_reels(admin=Depends(require_admin)):
+    return await svc.admin_reels(get_database())
+
+
+@router.post("/admin/reels/{uid}")
+async def admin_decide_reel(uid: str, body: ReelDecideIn, admin=Depends(require_admin)):
+    return await svc.admin_decide_reel(get_database(), str(admin), uid, body.action, body.reasons)
+
+
+@router.get("/admin/rules")
+async def admin_rules(admin=Depends(require_admin)):
+    return await svc.rules(get_database())
+
+
+@router.put("/admin/rules")
+async def admin_set_rules(body: Dict[str, Any], admin=Depends(require_admin)):
+    return await svc.set_rules(get_database(), body)
+
+
+@router.get("/admin/readout")
+async def admin_readout(admin=Depends(require_admin)):
+    return await svc.readout(get_database())
 
 
 @router.get("/admin/jobs")

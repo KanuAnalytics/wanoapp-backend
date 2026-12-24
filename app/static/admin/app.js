@@ -166,7 +166,7 @@ const ACTION_TEXT = { none: "Nothing (just the message)", quick_post: "Make a qu
   challenges: "Challenges (app 2.3.60+)", challenge: "One challenge (app 2.3.60+)",
   show_me: "Show me (app 2.3.76+)", find_friends: "Find friends (app 2.3.76+)", groups: "Groups (app 2.3.76+)" };
 const FEATURES = {
-  hire: ["Hire a creator (app 2.3.82)", "Businesses and people post paid jobs (\"Film my restaurant, 50,000 UGX\"); creators 18+ in that country with at least one post apply; the poster picks one and a chat opens; the creator links the video; the poster confirms and both rate each other. Only accounts 7+ days old with a phone number post; their first 3 jobs wait in Hire jobs. Jobs asking for fees, airtime, mobile money, phone numbers or links are refused. Wano never holds or moves the money."],
+  hire: ["Hire a creator (app 2.3.82)", "Businesses and people post paid jobs (\"Film my restaurant, 50,000 UGX\"); only Hire-ready creators apply (they met the numbers in Hire jobs > Rules and Wano approved their 3-video show reel), and a job can be Pro only; the poster picks one and a chat opens; the creator links the video; the poster confirms and both rate each other. Only accounts 7+ days old with a phone number post; their first 3 jobs wait in Hire jobs. Jobs asking for fees, airtime, mobile money, phone numbers or links are refused. Wano never holds or moves the money."],
   starter_boost: ["New creators: a guaranteed first audience (app 2.3.82)", "A creator's first 5 posts are shown to 50 For You viewers (not 10 or 30), go first among new posts, and reach viewers in the creator's own country first. Only creators with a known birthday. It's still a test: posts people skip stop there. The creator gets \"N people on Wano watched your video\" with the real count. Server only; every app version."],
   invite_posted: ["Invites pay when the friend posts (app 2.3.82)", "Invite points (50 instead of 20) come only when the invited friend posts a video that 10 people watched within 30 days, so empty accounts earn nothing. Points only, never cash. Needs Find friends."],
   feed_tune: ["Tune my feed (app 2.3.82)", "People pick topics they want more or less of (and \"less politics\") and countries they like. For You drops the \"less\" topics and puts the \"more\" ones and those countries first among what it already picked: it never adds posts For You wouldn't show."],
@@ -529,13 +529,62 @@ const RENDER = {
   },
 
   async hirejobs(main) {
-    const r = await api("GET", "/hire/admin/jobs");
-    counts.hirejobs = r.waiting; drawNav();
+    const [r, reels, rules] = await Promise.all([api("GET", "/hire/admin/jobs"), api("GET", "/hire/admin/reels"), api("GET", "/hire/admin/rules")]);
+    counts.hirejobs = r.waiting + reels.reels.length; drawNav();
     const decide = async (btn, j, action) => {
       if (await act(btn, () => api("POST", `/hire/admin/jobs/${encodeURIComponent(j.id)}`, { action }),
         action === "remove" ? "Job removed" : "Job approved")) RENDER.hirejobs(main);
     };
-    main.replaceChildren(...head("Hire jobs", "Paid jobs businesses post for creators (the Hire a creator switch, app 2.3.82). A poster's first 3 jobs wait here; three reports hide a job. Jobs asking for fees, airtime, mobile money, phone numbers or links are refused before they reach this page. Wano never handles the money."),
+    const pct = (x) => `${Math.round((x || 0) * 100)}%`;
+    // Show reels: Wano watches the 3 videos against the five points. The signals only sort the list.
+    const reelCard = (c) => {
+      const boxes = reels.quality.map((q) => { const b = el("input", { type: "checkbox" }); b.dataset.key = q.key; return [b, q]; });
+      const m = c.metrics;
+      const decideReel = async (btn, action) => {
+        const reasons = boxes.filter(([b]) => b.checked).map(([b]) => b.dataset.key);
+        if (await act(btn, () => api("POST", `/hire/admin/reels/${encodeURIComponent(c.user_id)}`, { action, reasons }),
+          action === "approve" ? "Hire-ready" : "Declined with reasons")) RENDER.hirejobs(main);
+      };
+      return el("div", { class: "card", style: "margin-bottom: 12px;" },
+        el("div", { class: "row small", style: "margin-bottom: 8px; gap: 8px; flex-wrap: wrap;" },
+          el("strong", { text: `@${c.username || "?"}` }), el("span", { class: "muted", text: c.display_name || "" }),
+          el("span", { class: "muted", text: `${num(m.views_30)} real views (30 d) · ${pct(m.finish_rate)} watched to the end · ${num(m.videos)} videos · posted ${m.post_days_30} of 30 days · ${num(m.followers)} followers · ${m.shares_per_1k} shares and ${m.saves_per_1k} saves per 1,000 views` })),
+        el("div", { class: "row", style: "gap: 10px; margin-bottom: 10px;" }, ...c.reel.map((v) => el("a", { href: `https://wanoafrica.com/v/${encodeURIComponent(v.id)}`, target: "_blank", rel: "noopener", title: v.caption || "Open the video" },
+          safeUrl(v.thumbnail) ? el("img", { src: safeUrl(v.thumbnail), style: "width: 96px; height: 170px; object-fit: cover; border-radius: 8px; background: #111;" })
+            : el("div", { style: "width: 96px; height: 170px; border-radius: 8px; background: #111;" })))),
+        el("div", { class: "small muted", style: "margin-bottom: 6px;", text: "If you decline, tick what fell short:" }),
+        el("div", { class: "row small", style: "gap: 14px; flex-wrap: wrap; margin-bottom: 10px;" }, ...boxes.map(([b, q]) => el("label", { title: q.tip }, b, " ", q.label))),
+        el("div", { class: "row", style: "gap: 8px;" },
+          el("button", { class: "btn small", text: "Approve: Hire-ready", onclick: (e) => decideReel(e.target, "approve") }),
+          el("button", { class: "btn ghost-danger small", text: "Decline", onclick: (e) => decideReel(e.target, "decline") })));
+    };
+    // Rules: every number editable.
+    const LABELS = { account_days: "Account age (days)", videos: "Public videos", post_days_30: "Days posted in the last 30", views_30: "Real views in 30 days",
+      finish_rate: "Watched to the end (0-1, e.g. 0.25)", proven_post: "Needs a video pushed to more people", phone: "Needs a phone number",
+      clean_days: "No warnings in the last (days)", category_posts: "Videos in their main category", pro_views_30: "Pro: real views in 30 days",
+      pro_followers: "Pro: followers", pro_good_jobs: "Pro: jobs rated 👍" };
+    const inputs = Object.entries(rules).filter(([k]) => k in LABELS).map(([k, v]) => {
+      const i = typeof v === "boolean" ? el("input", { type: "checkbox" }) : el("input", { type: "number", step: k === "finish_rate" ? "0.01" : "1", min: "0", value: String(v), style: "width: 110px;" });
+      if (typeof v === "boolean") i.checked = v;
+      return [k, i, v];
+    });
+    const saveRules = async (btn) => {
+      const body = {};
+      for (const [k, i, v] of inputs) body[k] = typeof v === "boolean" ? i.checked : (k === "finish_rate" ? parseFloat(i.value) : parseInt(i.value, 10));
+      if (await act(btn, () => api("PUT", "/hire/admin/rules", body), "Rules saved")) RENDER.hirejobs(main);
+    };
+    const readoutBox = el("div", { class: "small muted", text: "" });
+    const countNow = async (btn) => {
+      const o = await act(btn, () => api("GET", "/hire/admin/readout"));
+      if (!o) return;
+      const near = Object.entries(o.one_short || {}).map(([k, n]) => `${n} short only on ${LABELS[k] || k}`).join(" · ");
+      readoutBox.textContent = `Of ${num(o.active_creators)} creators who posted in the last 30 days: ${num(o.meet_numbers)} meet the numbers, ${num(o.waiting)} waiting for review, ${num(o.hire_ready)} Hire-ready, ${num(o.pro)} Pro.${near ? " " + near + "." : ""}`;
+    };
+    main.replaceChildren(...head("Hire jobs", "Paid jobs businesses post for creators (the Hire a creator switch, app 2.3.82). Creators apply only once Wano has approved their show reel (Hire-ready); a job can be Pro only. Wano never handles the money."),
+      el("h3", { text: `Show reels to watch (${reels.reels.length})` }),
+      el("p", { class: "sub", text: "Watch the 3 videos. The five points: Original idea, The hook (first 2 seconds), Clear picture, Clean sound, Tells a story. Best signals first; the signals never decide." }),
+      reels.reels.length ? el("div", {}, ...reels.reels.map(reelCard)) : el("div", { class: "card" }, el("div", { class: "empty", text: "No show reels waiting." })),
+      el("h3", { text: "Jobs" }),
       el("div", { class: "card" }, r.jobs.length ? el("table", {}, el("tbody", {}, ...r.jobs.map((j) => el("tr", {},
         el("td", {},
           el("div", { class: "row small", style: "margin-bottom: 6px;" },
@@ -546,7 +595,14 @@ const RENDER = {
           el("div", { class: "muted small", text: `${num(j.pay)} ${j.currency}` })),
         el("td", { style: "text-align: right; white-space: nowrap; vertical-align: top;" },
           j.state === "review" || j.hidden ? el("button", { class: "btn secondary small", text: "Approve", onclick: (e) => decide(e.target, j, "approve") }) : null, " ",
-          el("button", { class: "btn ghost-danger small", text: "Remove", onclick: (e) => decide(e.target, j, "remove") })))))) : el("div", { class: "empty", text: "No jobs yet." })));
+          el("button", { class: "btn ghost-danger small", text: "Remove", onclick: (e) => decide(e.target, j, "remove") })))))) : el("div", { class: "empty", text: "No jobs yet." })),
+      el("h3", { text: "Rules for Hire-ready and Pro" }),
+      el("div", { class: "card" },
+        el("table", {}, el("tbody", {}, ...inputs.map(([k, i]) => el("tr", {}, el("td", { text: LABELS[k] }), el("td", {}, i))))),
+        el("div", { class: "row", style: "gap: 8px; margin-top: 10px;" },
+          el("button", { class: "btn small", text: "Save rules", onclick: (e) => saveRules(e.target) }),
+          el("button", { class: "btn secondary small", text: "How many creators qualify?", onclick: (e) => countNow(e.target) })),
+        readoutBox));
   },
 
   async quickreports(main) {
