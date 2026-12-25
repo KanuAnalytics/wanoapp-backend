@@ -139,6 +139,8 @@ def label(badge: dict) -> str:
         return f"Top creator in {badge.get('place_name') or 'their home ground'}, {when}"
     if kind == "challenge_top3":
         return f"#{badge.get('rank')} in {badge.get('challenge') or 'a Wano challenge'}"
+    if kind == "challenge_joined":
+        return f"Took part in {('#' + badge['hashtag']) if badge.get('hashtag') else (badge.get('challenge') or 'a Wano challenge')}"
     if kind and kind.startswith("streak_"):
         return f"{kind.split('_')[1]}-day posting streak"
     return str(kind)
@@ -177,6 +179,8 @@ async def _tell(db, badge: dict, now: datetime) -> bool:
     elif badge["kind"] in ("crown_city", "crown_country"):
         title, body = f"You're the top creator in {badge.get('place_name') or 'your home ground'}", \
             "You won the week for your home ground. Keep it!"
+    elif badge["kind"] == "challenge_joined":
+        title, body = "Thanks for joining!", f"You took part in {label(badge)[len('Took part in '):]}. Your badge is on your profile."
     elif badge["kind"] == "weekly_top10":
         title, body = "You made Wano's Top 10", f"You finished #{badge.get('rank')} last week. Keep posting!"
     else:

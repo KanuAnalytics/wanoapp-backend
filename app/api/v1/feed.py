@@ -681,6 +681,9 @@ async def _challenge_videos(db, current_user, challenge_id, video_id, skip: int,
     tapped = ObjectId(video_id) if video_id and ObjectId.is_valid(video_id) else None
     ids = [ObjectId(r["video_id"]) for r in await csvc._rows(db, ch) if ObjectId.is_valid(r.get("video_id", ""))]
     ids = [i for i in ids if i != tapped]
+    from app.services import challenge_card
+    if await _cp.on(db, challenge_card.SWITCH):
+        ids = await challenge_card.fair_order(db, ids)     # every fresh entry gets a first audience
     page = ids[skip:skip + limit]
     has_more = len(ids) > skip + limit
     if not page:

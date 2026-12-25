@@ -13,7 +13,21 @@ purpose, so it never feels like an ad break:
   countries (or an adults-only one to anyone not known to be an adult).
 Only a card that was actually on screen counts towards the day's limit
 (POST /challenges/{id}/card-seen), so a page loaded but never scrolled to doesn't
-use one up. Everything is per viewer, so nobody can push a card on someone else."""
+use one up. Everything is per viewer, so nobody can push a card on someone else.
+
+After the first pressure test (Dec 2026):
+- the card only ever plays the video Wano picked (the example): never a top entry,
+  so a troll who games their way up can't reach millions of feeds before moderation;
+- "the right moment": the app sends the page's post ids and the card goes right
+  after a post that matches the challenge (its hashtag words, the example's
+  hashtags and categories, or themes set on the Admin page);
+- one tap to join with the challenge's song (`sound`, from the Admin page);
+- country battle: entries per country (accounts a week old or more, by the
+  country on the account, not where the phone is), the viewer's own country;
+- "You're in": the viewer's own entry and rank (`mine`), and in the challenge's
+  own swipe feed every fresh entry (under FIRST_AUDIENCE views) gets slots
+  between the leaders, so a newcomer is seen, not buried under 50K-view entries;
+- a funnel for staff: cards served, seen, Join tapped, and of those, posted."""
 
 import random
 import re
@@ -31,6 +45,188 @@ HIDE_DAYS = 3
 NEW_VIEWER = timedelta(days=1)
 FEW = 5                      # under this many joined, the card says "Be one of the first" instead of a small number
 FIRST_POS, LAST_POS = 4, 7   # the card goes after the 5th to 8th post of the page
+COUNTRY_MIN_AGE = timedelta(days=7)
+FIRST_AUDIENCE = 100          # an entry under this many views is "fresh"
+FRESH_HOURS = 48
+FRESH_EVERY = 3               # one fresh entry after every 3 leaders
+INFO_SECONDS = 300
+_cache: dict = {}
+STOP = {"my", "the", "your", "our", "and", "for", "with", "from", "wano", "challenge", "show", "day", "best"}
+
+
+def clear_cache():
+    _cache.clear()
+
+
+def _words(tag: str) -> set:
+    """MyCultureDance -> {"culture", "dance"}; food_from_home -> {"food", "home"}."""
+    parts = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+", tag.replace("_", " "))
+    return {w.lower() for w in parts if len(w) > 3 and w.lower() not in STOP}
+
+
+async def themes(db, ch: dict) -> set:
+    look = ch.get("look") or {}
+    out = {t.lower().lstrip("#") for t in (look.get("themes") or []) if isinstance(t, str) and 2 <= len(t) <= 40}
+    out |= _words(ch["hashtag"])
+    ex = look.get("example_video")
+    if isinstance(ex, str) and ObjectId.is_valid(ex):
+        v = await db.videos.find_one({"_id": ObjectId(ex)}, {"hashtags": 1, "categories": 1})
+        for t in (v or {}).get("hashtags") or []:
+            if isinstance(t, str) and t.lstrip("#").lower() != ch["hashtag"].lower():
+                out.add(t.lstrip("#").lower())
+        for c in (v or {}).get("categories") or []:
+            if isinstance(c, str):
+                out.add(c.lower())
+    out.discard(ch["hashtag"].lower())
+    return {t for t in out if t and t not in STOP}
+
+
+def _matches(v: dict, words: set) -> bool:
+    tags = {t.lstrip("#").lower() for t in (v.get("hashtags") or []) if isinstance(t, str)}
+    cats = {c.lower() for c in (v.get("categories") or []) if isinstance(c, str)}
+    if (tags | cats) & words:
+        return True
+    text = f"{v.get('title') or ''} {v.get('description') or ''}".lower()
+    return any(re.search(rf"\b{re.escape(w)}", text) for w in words if len(w) > 3)
+
+
+async def match_after(db, ch: dict, ids: list) -> Optional[str]:
+    """The first post (5th or later on the page) that fits the challenge."""
+    words = await themes(db, ch)
+    page = [i for i in ids[:40] if isinstance(i, str) and ObjectId.is_valid(i)]
+    if not words or len(page) <= FIRST_POS:
+        return None
+    docs = {str(d["_id"]): d async for d in db.videos.find(
+        {"_id": {"$in": [ObjectId(i) for i in page]}}, {"hashtags": 1, "categories": 1, "title": 1, "description": 1})}
+    for i in page[FIRST_POS:]:
+        d = docs.get(i)
+        if d and _matches(d, words):
+            return i
+    return None
+
+
+async def countries(db, ch: dict) -> list:
+    """Entries per country, most first: [{"code", "name", "count"}]. Accounts a
+    week old or more only, by the country on the account. Cached a few minutes."""
+    import time as _t
+    from app.services import challenges as svc
+    from app.services.feed_extras import COUNTRY_NAMES
+    key = ("countries", str(ch["_id"]))
+    hit = _cache.get(key)
+    if hit and _t.monotonic() - hit[0] < INFO_SECONDS:
+        return hit[1]
+    rows = await svc._rows(db, ch)
+    ids = [ObjectId(r["user"]["id"]) for r in rows if ObjectId.is_valid(r["user"].get("id", ""))]
+    cutoff = datetime.utcnow() - COUNTRY_MIN_AGE
+    counts: dict = {}
+    async for u in db.users.find({"_id": {"$in": ids}}, {"localization": 1, "created_at": 1}):
+        made = u.get("created_at")
+        if isinstance(made, datetime) and svc._naive(made) > cutoff:
+            continue
+        c = ((u.get("localization") or {}).get("country") or "")
+        if isinstance(c, str) and len(c) == 2 and c.upper() in COUNTRY_NAMES:
+            counts[c.upper()] = counts.get(c.upper(), 0) + 1
+    out = [{"code": k, "name": COUNTRY_NAMES[k], "count": n} for k, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+    _cache[key] = (_t.monotonic(), out)
+    return out
+
+
+def battle(all_countries: list, viewer_country: Optional[str]) -> Optional[dict]:
+    """The top 3, plus the viewer's own country (even with 0 so far). None until 2 countries have entries."""
+    if len(all_countries) < 2:
+        return None
+    top = all_countries[:3]
+    mine = None
+    vc = (viewer_country or "").upper()
+    from app.services.feed_extras import COUNTRY_NAMES
+    if vc in COUNTRY_NAMES:
+        found = next(((i, c) for i, c in enumerate(all_countries, 1) if c["code"] == vc), None)
+        mine = {**found[1], "rank": found[0]} if found else {"code": vc, "name": COUNTRY_NAMES[vc], "count": 0, "rank": None}
+    return {"top": top, "mine": mine}
+
+
+async def sound_of(db, ch: dict) -> Optional[dict]:
+    """The challenge's song (Admin page), only if it's still in Wano's music."""
+    from app.services import songs
+    sid = (ch.get("look") or {}).get("sound_id")
+    if not isinstance(sid, str) or not sid:
+        return None
+    doc = await songs.find_song(sid)
+    if not doc or not doc.get("uri"):
+        return None
+    out = songs.song_out(doc)
+    if not (isinstance(out.get("uri"), str) and out["uri"].startswith("https://")):
+        return None
+    return {k: out.get(k) for k in ("id", "title", "artist", "uri", "duration_sec", "hook_sec", "cover_url")}
+
+
+async def my_entry(db, ch: dict, rows: list, user_id: Optional[str]) -> Optional[dict]:
+    """The viewer's own entry: their rank, or "counting" while it's processing."""
+    if not user_id or not ObjectId.is_valid(str(user_id)):
+        return None
+    row = next((r for r in rows if r["user"]["id"] == str(user_id)), None)
+    if row:
+        return {"rank": row["rank"], "video_id": row["video_id"], "counting": False, "of": len(rows)}
+    v = await db.videos.find_one(
+        {"creator_id": ObjectId(user_id), "is_active": {"$ne": False},
+         "hashtags": {"$regex": f"^#?{re.escape(ch['hashtag'])}$", "$options": "i"},
+         "created_at": {"$gte": ch["starts_at"], "$lt": ch["ends_at"]}}, {"_id": 1}, sort=[("created_at", -1)])
+    return {"rank": None, "video_id": str(v["_id"]), "counting": True, "of": len(rows)} if v else None
+
+
+async def fair_order(db, ids: list) -> list:
+    """Board order with a fresh entry (newer than FRESH_HOURS, under FIRST_AUDIENCE
+    views) after every FRESH_EVERY leaders, newest fresh first. Nobody is dropped."""
+    from app.services import challenges as svc
+    if len(ids) <= FRESH_EVERY:
+        return ids
+    views = await svc.views_of(db, [str(i) for i in ids])
+    since = datetime.utcnow() - timedelta(hours=FRESH_HOURS)
+    fresh = [i for i in ids if views.get(str(i), 0) < FIRST_AUDIENCE and i.generation_time.replace(tzinfo=None) >= since]
+    if not fresh:
+        return ids
+    fresh.sort(key=lambda i: i.generation_time, reverse=True)
+    fresh_set = set(fresh)
+    leaders = [i for i in ids if i not in fresh_set]
+    out = []
+    while leaders or fresh:
+        out.extend(leaders[:FRESH_EVERY])
+        leaders = leaders[FRESH_EVERY:]
+        if fresh:
+            out.append(fresh.pop(0))
+        if not leaders:
+            out.extend(fresh)
+            fresh = []
+    return out
+
+
+async def count(db, challenge_id, what: str) -> None:
+    if what in ("served", "seen", "join") and ObjectId.is_valid(str(challenge_id)):
+        await db.challenges.update_one({"_id": ObjectId(str(challenge_id))}, {"$inc": {f"card_stats.{what}": 1}})
+
+
+async def joined_from_card(db, challenge_id: str, user_id: Optional[str]) -> None:
+    """Join tapped on a card by a signed-in person: counted once per person."""
+    if not user_id or not ObjectId.is_valid(user_id) or not ObjectId.is_valid(challenge_id):
+        return
+    try:
+        await db.challenge_card_joins.insert_one({"_id": f"{challenge_id}:{user_id}", "challenge_id": ObjectId(challenge_id),
+                                                  "user_id": ObjectId(user_id), "at": datetime.utcnow()})
+        await count(db, challenge_id, "join")
+    except Exception:
+        pass        # already counted
+
+
+async def funnel(db, ch: dict) -> dict:
+    st = ch.get("card_stats") or {}
+    users = [d["user_id"] async for d in db.challenge_card_joins.find({"challenge_id": ch["_id"]}, {"user_id": 1}).limit(20000)]
+    posted = 0
+    if users:
+        posted = len(await db.videos.distinct("creator_id", {
+            "creator_id": {"$in": users}, "hashtags": {"$regex": f"^#?{re.escape(ch['hashtag'])}$", "$options": "i"},
+            "created_at": {"$gte": ch["starts_at"], "$lt": ch["ends_at"]}}))
+    return {"served": int(st.get("served") or 0), "seen": int(st.get("seen") or 0),
+            "join_taps": len(users), "join_taps_all": int(st.get("join") or 0), "posted": posted}
 
 
 def viewer_key(current_user: Optional[str], device_id: Optional[str]) -> Optional[str]:
@@ -64,7 +260,7 @@ def _days_left(ch: dict, now: datetime) -> int:
 
 
 async def pick(db, *, key: Optional[str], current_user: Optional[str], tab: str, page: int,
-               rng: Optional[random.Random] = None) -> Optional[dict]:
+               ids: Optional[list] = None, rng: Optional[random.Random] = None) -> Optional[dict]:
     """The card for this page, or None."""
     from app.services import challenges as svc, creator_push
     rng = rng or random
@@ -108,19 +304,40 @@ async def pick(db, *, key: Optional[str], current_user: Optional[str], tab: str,
         cands.append(ch)
     if not cands:
         return None
-    # Ending soonest first, with some chance for the others.
-    cands.sort(key=lambda c: c["ends_at"])
-    ch = cands[0] if len(cands) == 1 or rng.random() < 0.6 else rng.choice(cands[1:])
+    # The right moment: a challenge that fits a post on this page goes right after it.
+    after, ch = None, None
+    if ids and tab != "trending":
+        for c in sorted(cands, key=lambda c: c["ends_at"]):
+            after = await match_after(db, c, ids)
+            if after:
+                ch = c
+                break
+    if ch is None:
+        # Ending soonest first, with some chance for the others.
+        cands.sort(key=lambda c: c["ends_at"])
+        ch = cands[0] if len(cands) == 1 or rng.random() < 0.6 else rng.choice(cands[1:])
 
     out = svc.public(ch, now)
     if sponsored:
         out = svc.with_sponsor(out, ch)
     info = await svc.live_info(db, ch)
     joined = info.get("joined") or 0
-    out.update({"faces": info.get("faces") or [], "preview": info.get("preview"),
+    # Only the video Wano picked ever plays on a card in the feeds.
+    preview = info.get("preview")
+    example = (ch.get("look") or {}).get("example_video")
+    if not (preview and example and preview.get("video_id") == example):
+        preview = None
+    vc = ((viewer or {}).get("localization") or {}).get("country")
+    out.update({"faces": info.get("faces") or [], "preview": preview,
                 "joined": joined if joined >= FEW else None, "few": joined < FEW,
-                "days_left": _days_left(ch, now)})
-    return {"card": out, "position": rng.randint(FIRST_POS, LAST_POS), "tab": tab}
+                "days_left": _days_left(ch, now),
+                "sound": await sound_of(db, ch),
+                "battle": battle(await countries(db, ch), vc if isinstance(vc, str) else None)})
+    await count(db, ch["_id"], "served")
+    got = {"card": out, "position": rng.randint(FIRST_POS, LAST_POS), "tab": tab}
+    if after:
+        got.update({"after_id": after, "context": True})
+    return got
 
 
 async def seen(db, key: Optional[str], challenge_id: str) -> int:
@@ -134,6 +351,8 @@ async def seen(db, key: Optional[str], challenge_id: str) -> int:
     await db.challenge_cards.update_one(
         {"_id": key}, {"$set": {"day": _today(now), "shown": shown, "last_shown": now},
                        "$setOnInsert": {"first_seen": now}}, upsert=True)
+    if shown <= DAILY:            # a troll hammering this from one phone doesn't inflate the numbers
+        await count(db, challenge_id, "seen")
     return shown
 
 

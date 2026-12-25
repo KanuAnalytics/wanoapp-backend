@@ -53,7 +53,8 @@ def public(ch: dict, now: datetime) -> dict:
         # challenge_plus (app 2.3.60): older apps ignore these fields.
         out.update({"cover": look.get("cover"), "cover_small": look.get("cover_small"),
                     "cover_alt": look.get("alt") or "", "example_video": look.get("example_video"),
-                    "sound_id": look.get("sound_id"), "discover": bool(look.get("discover"))})
+                    "sound_id": look.get("sound_id"), "discover": bool(look.get("discover")),
+                    "themes": look.get("themes") or []})
     return out
 
 
@@ -160,6 +161,12 @@ async def finish(db) -> int:
         from app.services import challenge_fair
         rows = await challenge_fair.board(db, ch) if challenge_fair.fair(ch) else await ranking(db, ch)
         rows = without_example(ch, rows)
+        # feed_challenge (on for everyone): everyone who took part gets a badge too.
+        from app.services import features
+        if (await features.current(db)).get("feed_challenge") is True:
+            for row in rows[TOP:]:
+                await leaderboard._award(db, ObjectId(row["user"]["id"]), "challenge_joined", now, week=str(ch["_id"]),
+                                         challenge=ch["title"], hashtag=ch["hashtag"])
         for row in rows[:TOP]:
             uid = ObjectId(row["user"]["id"])
             if await leaderboard._award(db, uid, "challenge_top3", now, week=str(ch["_id"]), rank=row["rank"],

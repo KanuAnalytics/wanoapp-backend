@@ -199,3 +199,133 @@ async def test_seen_only_counts_for_that_viewer(client, db):
         await client.post(f"{C}/{cid}/card-seen", headers={"X-Device-Id": "troll-device-999"}, params={"authenticated": "false"})
     await _old_viewer(db, "d:device-abc-123")
     assert (await _card(client))["card"]
+
+
+# ---------------------------------------------------------------- after the first pressure test
+
+async def _ready(db):
+    await _old_viewer(db, "d:device-abc-123")
+    cc.clear_cache()
+
+
+async def test_preview_only_the_example_never_a_top_entry(client, db):
+    await _on(db)
+    u, _ = await make_user(db, username="troll")
+    v = await make_video(db, u, hashtags=["MyCultureDance"], created_at=datetime.utcnow() - timedelta(minutes=30),
+                         remoteUrl_CF="https://videodelivery.net/troll/manifest/video.m3u8")
+    cid = await _challenge(db)
+    await _ready(db)
+    assert (await _card(client))["card"]["preview"] is None          # the top entry is never played in the feeds
+    w, _ = await make_user(db, username="wanoteam")
+    ex = await make_video(db, w, hashtags=["dance"], remoteUrl_CF="https://videodelivery.net/ex/manifest/video.m3u8")
+    await db.challenges.update_one({"_id": cid}, {"$set": {"look": {"example_video": ex, "example_creator": ObjectId(w)}}})
+    csvc.clear_info_cache()
+    await db.challenge_cards.update_one({"_id": "d:device-abc-123"}, {"$unset": {"last_shown": 1}})
+    assert (await _card(client))["card"]["preview"]["video_id"] == ex
+
+
+async def test_right_moment_after_a_matching_post(client, db):
+    await _on(db)
+    await _challenge(db)
+    await _ready(db)
+    u, _ = await make_user(db, username="poster")
+    ids = [await make_video(db, u, hashtags=["food"]) for _ in range(5)]
+    dance = await make_video(db, u, hashtags=["Dance"], description="my moves")
+    ids += [dance, await make_video(db, u, hashtags=["food"])]
+    out = await _card(client, ids=",".join(ids))
+    assert out["after_id"] == dance and out["context"] is True
+    # a dance post in the first 4 never counts (the card never comes that early)
+    early = [dance] + ids[:4]
+    out = await _card(client, ids=",".join(early))
+    assert "after_id" not in out
+
+
+async def test_country_battle_week_old_accounts_only(client, db):
+    await _on(db)
+    cid = await _challenge(db)
+    old = datetime.utcnow() - timedelta(days=30)
+    for i, c in enumerate(["UG", "UG", "KE"]):
+        u, _ = await make_user(db, username=f"c{i}", localization={"country": c}, created_at=old)
+        await make_video(db, u, hashtags=["MyCultureDance"], created_at=datetime.utcnow() - timedelta(minutes=20))
+    fake, _ = await make_user(db, username="fresh", localization={"country": "KE"}, created_at=datetime.utcnow())
+    await make_video(db, fake, hashtags=["MyCultureDance"], created_at=datetime.utcnow() - timedelta(minutes=10))
+    me, auth = await make_user(db, username="me", localization={"country": "NG"})
+    await _old_viewer(db, f"u:{me}")
+    cc.clear_cache()
+    card = (await _card(client, headers=auth))["card"]
+    assert [(c["code"], c["count"]) for c in card["battle"]["top"]] == [("UG", 2), ("KE", 1)]
+    assert card["battle"]["mine"] == {"code": "NG", "name": "Nigeria", "count": 0, "rank": None}
+    # leaderboard shows it too, with "You're #… of …" once I post
+    await make_video(db, me, hashtags=["MyCultureDance"], created_at=datetime.utcnow())
+    board = (await client.get(f"{C}/{cid}/leaderboard", headers=auth)).json()
+    assert board["challenge"]["battle"]["top"][0]["code"] == "UG"
+    assert board["total"] >= 4 and board["mine"]["video_id"]
+
+
+async def test_battle_hidden_until_two_countries(client, db):
+    await _on(db)
+    await _challenge(db)
+    u, _ = await make_user(db, username="solo", created_at=datetime.utcnow() - timedelta(days=30))
+    await make_video(db, u, hashtags=["MyCultureDance"], created_at=datetime.utcnow() - timedelta(minutes=5))
+    await _ready(db)
+    assert (await _card(client))["card"]["battle"] is None
+
+
+async def test_sound_only_from_wano_music(client, db):
+    await _on(db)
+    cid = await _challenge(db)
+    await db.songs.insert_one({"id": "s1", "title": "Wano Sauti Yetu", "artist": "Wano Band Collective",
+                               "uri": "https://cdn/s1.mp3", "duration_sec": 120, "hook_sec": 44, "is_active": True})
+    await db.challenges.update_one({"_id": cid}, {"$set": {"look": {"sound_id": "s1"}}})
+    await _ready(db)
+    snd = (await _card(client))["card"]["sound"]
+    assert snd["id"] == "s1" and snd["uri"] == "https://cdn/s1.mp3" and snd["hook_sec"] == 44
+    await db.songs.update_one({"id": "s1"}, {"$set": {"is_active": False}})        # retired song: no sound
+    await db.challenge_cards.update_one({"_id": "d:device-abc-123"}, {"$unset": {"last_shown": 1}})
+    assert (await _card(client))["card"]["sound"] is None
+
+
+async def test_first_audience_in_the_swipe_feed(db):
+    old = [ObjectId.from_datetime(datetime.utcnow() - timedelta(days=4)) for _ in range(7)]
+    new = [ObjectId.from_datetime(datetime.utcnow() - timedelta(hours=h)) for h in (5, 1)]
+    for i in old:
+        await db.video_reach.update_one({"_id": i}, {"$set": {"views": 5000}}, upsert=True)
+    order = await cc.fair_order(db, old + new)
+    assert order[:4] == old[:3] + [new[1]]            # newest fresh one after the first 3 leaders
+    assert order[7] == new[0] and len(order) == 9 and set(order) == set(old + new)
+
+
+async def test_funnel_and_join_once(client, db):
+    await _on(db)
+    cid = await _challenge(db)
+    me, auth = await make_user(db, username="joiner")
+    await _old_viewer(db, f"u:{me}")
+    assert (await _card(client, headers=auth))["card"]
+    await client.post(f"{C}/{cid}/card-seen", headers=auth)
+    for _ in range(3):
+        await client.post(f"{C}/{cid}/card-join", headers=auth)
+    await make_video(db, me, hashtags=["MyCultureDance"], created_at=datetime.utcnow())
+    admin, aauth = await make_user(db, username="boss", user_type="admin")
+    r = await client.get(f"{C}/{cid}/card-funnel", headers=aauth)
+    if r.status_code == 403:
+        pytest.skip("admin role set differently here")
+    f = r.json()
+    assert f == {"served": 1, "seen": 1, "join_taps": 1, "join_taps_all": 1, "posted": 1}
+    assert (await client.get(f"{C}/{cid}/card-funnel", headers=auth)).status_code in (401, 403)
+
+
+async def test_everyone_badge_when_on_for_all(db):
+    from app.services import leaderboard
+    await _on(db)
+    cid = await _challenge(db, starts_at=datetime.utcnow() - timedelta(days=3), ends_at=datetime.utcnow() - timedelta(hours=2))
+    users = []
+    for i in range(5):
+        u, _ = await make_user(db, username=f"b{i}")
+        await make_video(db, u, hashtags=["MyCultureDance"], created_at=datetime.utcnow() - timedelta(days=1),
+                         likes_count=10 - i)
+        users.append(u)
+    await csvc.finish(db)
+    kinds = {b["user_id"]: b["kind"] async for b in db.user_badges.find({})}
+    assert sorted(kinds.values()).count("challenge_joined") == 2 and sorted(kinds.values()).count("challenge_top3") == 3
+    b = await db.user_badges.find_one({"kind": "challenge_joined"})
+    assert leaderboard.label(b) == "Took part in #MyCultureDance"

@@ -344,6 +344,11 @@ function challengeLook(c, main) {
   const example = el("input", { type: "text", maxlength: 40, value: c.example_video || "", placeholder: "Example post ID (its creator can't win)" });
   const sound = el("input", { type: "text", maxlength: 40, value: c.sound_id || "", placeholder: "Sound id from Wano's music (optional)" });
   const discover = el("input", { type: "checkbox" }); discover.checked = !!c.discover;
+  const themes = el("input", { type: "text", maxlength: 200, value: (c.themes || []).join(", "), placeholder: "dance, culture (optional: what fits, for cards in the feeds)" });
+  const funnel = el("div", { class: "small muted", text: "" });
+  api("GET", `/challenges/${c.id}/card-funnel`).then((f) => {
+    if (f) funnel.textContent = `Cards in the feeds: ${f.served} served · ${f.seen} seen · ${f.join_taps} tapped Join · ${f.posted} of them posted`;
+  }).catch(() => {});
   file.addEventListener("change", async () => {
     const form = new FormData(); form.append("file", file.files[0]);
     try {
@@ -359,11 +364,14 @@ function challengeLook(c, main) {
       el("label", { class: "field" }, el("span", { text: "Cover description" }), alt),
       el("label", { class: "field" }, el("span", { text: "Example video" }), example),
       el("label", { class: "field" }, el("span", { text: "Sound" }), sound),
+      el("label", { class: "field" }, el("span", { text: "Themes (words)" }), themes),
       el("label", { class: "row", style: "gap: 8px; margin: 8px 0;" }, discover, el("span", { text: "Banner on Discover" })),
+      funnel,
       el("div", { class: "row", style: "gap: 8px;" },
         el("button", { class: "btn", text: "Save", onclick: async (e) => {
           const body = { cover, cover_small: coverSmall, alt: alt.value.trim() || null, example_video: example.value.trim() || null,
-            sound_id: sound.value.trim() || null, discover: discover.checked };
+            sound_id: sound.value.trim() || null, discover: discover.checked,
+            themes: themes.value.split(",").map((t) => t.trim().replace(/^#/, "").toLowerCase()).filter(Boolean).slice(0, 10) };
           if (await act(e.target, () => api("PUT", `/challenges/${c.id}/look`, body), "Saved")) RENDER.challenges(main);
         } }),
         el("button", { class: "btn secondary", text: "Back", onclick: () => RENDER.challenges(main) }))),

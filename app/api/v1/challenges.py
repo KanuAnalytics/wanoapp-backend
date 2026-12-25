@@ -1,7 +1,8 @@
 """Weekly challenges (see app/services/challenges.py)."""
 
+import re
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import List, Optional
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
@@ -86,6 +87,7 @@ async def list_challenges(current_user: Optional[str] = Depends(get_optional_act
 @router.get("/feed-card")
 @_guest_safe.adults_only_for_guests
 async def feed_card(tab: str = Query(..., max_length=20), page: int = Query(1, ge=1, le=10_000),
+                    ids: Optional[str] = Query(None, max_length=1200),
                     current_user: Optional[str] = Depends(get_optional_active_user),
                     x_device_id: Optional[str] = Header(None, alias="X-Device-Id")):
     """feed_challenge (app 2.3.83): a live challenge to show between posts on this
@@ -95,8 +97,9 @@ async def feed_card(tab: str = Query(..., max_length=20), page: int = Query(1, g
     await _cp.require(db, challenge_card.SWITCH)
     if not await _cp.on(db, "challenges"):
         return {"card": None}
+    page_ids = [i for i in (ids or "").split(",") if i][:40]
     got = await challenge_card.pick(db, key=challenge_card.viewer_key(current_user, x_device_id),
-                                    current_user=current_user, tab=tab, page=page)
+                                    current_user=current_user, tab=tab, page=page, ids=page_ids)
     return got or {"card": None}
 
 
@@ -125,6 +128,29 @@ async def feed_card_dismiss(challenge_id: str, current_user: Optional[str] = Dep
     await _card_challenge(db, challenge_id)
     await challenge_card.dismiss(db, challenge_card.viewer_key(current_user, x_device_id), challenge_id)
     return {"ok": True}
+
+
+@router.post("/{challenge_id}/card-join")
+async def feed_card_join(challenge_id: str, current_user: Optional[str] = Depends(get_optional_active_user)):
+    """Join tapped on a card (for the staff funnel). Signed-in people only count."""
+    from app.services import challenge_card
+    db = get_database()
+    await _card_challenge(db, challenge_id)
+    await challenge_card.joined_from_card(db, challenge_id, current_user)
+    return {"ok": True}
+
+
+@router.get("/{challenge_id}/card-funnel")
+async def feed_card_funnel(challenge_id: str, admin: str = Depends(require_admin)):
+    """Staff: cards served, seen, Join tapped, and of those people, how many posted."""
+    from app.services import challenge_card
+    db = get_database()
+    if not ObjectId.is_valid(challenge_id):
+        raise HTTPException(status_code=400, detail="Invalid challenge ID")
+    ch = await db.challenges.find_one({"_id": ObjectId(challenge_id)})
+    if not ch:
+        raise HTTPException(status_code=404, detail="Challenge not found")
+    return await challenge_card.funnel(db, ch)
 
 
 @router.get("/{challenge_id}/leaderboard")
@@ -161,6 +187,19 @@ async def leaderboard(challenge_id: str, limit: int = Query(50, ge=1, le=100),
     if live:
         views = await svc.views_of(db, [e["video_id"] for e in out["entries"]])
         out["entries"] = [{**e, "views": views.get(e["video_id"], 0)} for e in out["entries"]]
+    # feed_challenge (2.3.83): country battle, the song, and "You're #47 of 312".
+    from app.services import challenge_card
+    if await _cp.on(db, challenge_card.SWITCH):
+        viewer = await db.users.find_one({"_id": ObjectId(current_user)}, {"localization": 1}) \
+            if current_user and ObjectId.is_valid(current_user) else None
+        vc = ((viewer or {}).get("localization") or {}).get("country")
+        head["battle"] = challenge_card.battle(await challenge_card.countries(db, ch), vc if isinstance(vc, str) else None)
+        head["sound"] = await challenge_card.sound_of(db, ch)
+        out["total"] = len(rows)
+        if out.get("mine") is None:
+            out["mine"] = await challenge_card.my_entry(db, ch, rows, current_user)
+        elif isinstance(out.get("mine"), dict):
+            out["mine"] = {**out["mine"], "of": len(rows)}
     return out
 
 
@@ -172,6 +211,8 @@ class LookIn(BaseModel):
     example_video: Optional[str] = Field(None, max_length=40)
     sound_id: Optional[str] = Field(None, max_length=40)
     discover: bool = False
+    # feed_challenge: words that say what fits (e.g. dance, food). Optional.
+    themes: Optional[List[str]] = Field(None, max_length=10)
 
 
 @router.put("/{challenge_id}/look")
@@ -201,10 +242,20 @@ async def set_look(challenge_id: str, body: LookIn, admin: str = Depends(require
             raise HTTPException(404, "That video isn't public")
         look.update({"example_video": body.example_video, "example_creator": v.get("creator_id")})
     if body.sound_id:
-        # Only a sound from Wano's own music catalogue (one already used on a post).
-        if not await db.videos.find_one({"sound.id": body.sound_id, "is_active": True}, {"_id": 1}):
+        # Only a sound from Wano's own music catalogue (in the library, or already used on a post).
+        from app.services import songs
+        if not await songs.find_song(body.sound_id) and \
+                not await db.videos.find_one({"sound.id": body.sound_id, "is_active": True}, {"_id": 1}):
             raise HTTPException(404, "Sound not found in Wano's music")
         look["sound_id"] = body.sound_id
+    if body.themes:
+        clean = []
+        for t in body.themes:
+            w = str(t).strip().lstrip("#").lower()
+            if not re.fullmatch(r"[a-z0-9_]{2,40}", w):
+                raise HTTPException(400, "Themes are single words, like dance or food")
+            clean.append(w)
+        look["themes"] = sorted(set(clean))
     await db.challenges.update_one({"_id": ch["_id"]}, {"$set": {"look": look}})
     await admin_log.record(db, admin, "challenge_look", {"id": challenge_id})
     return svc.public({**ch, "look": look}, svc._utcnow())
