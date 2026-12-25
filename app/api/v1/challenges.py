@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.api.deps import get_optional_active_user, require_admin
@@ -81,6 +81,50 @@ async def list_challenges(current_user: Optional[str] = Depends(get_optional_act
         for c in [c for c in out if c["state"] != "upcoming"][:6]:
             c.update(await svc.live_info(db, by_id[c["id"]]))
     return out
+
+
+@router.get("/feed-card")
+@_guest_safe.adults_only_for_guests
+async def feed_card(tab: str = Query(..., max_length=20), page: int = Query(1, ge=1, le=10_000),
+                    current_user: Optional[str] = Depends(get_optional_active_user),
+                    x_device_id: Optional[str] = Header(None, alias="X-Device-Id")):
+    """feed_challenge (app 2.3.83): a live challenge to show between posts on this
+    page, or {"card": null}. See app/services/challenge_card.py."""
+    from app.services import challenge_card, creator_push as _cp
+    db = get_database()
+    await _cp.require(db, challenge_card.SWITCH)
+    if not await _cp.on(db, "challenges"):
+        return {"card": None}
+    got = await challenge_card.pick(db, key=challenge_card.viewer_key(current_user, x_device_id),
+                                    current_user=current_user, tab=tab, page=page)
+    return got or {"card": None}
+
+
+async def _card_challenge(db, challenge_id: str):
+    from app.services import challenge_card, creator_push as _cp
+    await _cp.require(db, challenge_card.SWITCH)
+    if not ObjectId.is_valid(challenge_id) or not await db.challenges.find_one({"_id": ObjectId(challenge_id)}, {"_id": 1}):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Challenge not found")
+
+
+@router.post("/{challenge_id}/card-seen")
+async def feed_card_seen(challenge_id: str, current_user: Optional[str] = Depends(get_optional_active_user),
+                         x_device_id: Optional[str] = Header(None, alias="X-Device-Id")):
+    from app.services import challenge_card
+    db = get_database()
+    await _card_challenge(db, challenge_id)
+    n = await challenge_card.seen(db, challenge_card.viewer_key(current_user, x_device_id), challenge_id)
+    return {"ok": True, "today": n}
+
+
+@router.post("/{challenge_id}/card-dismiss")
+async def feed_card_dismiss(challenge_id: str, current_user: Optional[str] = Depends(get_optional_active_user),
+                            x_device_id: Optional[str] = Header(None, alias="X-Device-Id")):
+    from app.services import challenge_card
+    db = get_database()
+    await _card_challenge(db, challenge_id)
+    await challenge_card.dismiss(db, challenge_card.viewer_key(current_user, x_device_id), challenge_id)
+    return {"ok": True}
 
 
 @router.get("/{challenge_id}/leaderboard")

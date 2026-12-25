@@ -168,7 +168,10 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 "challenge_live",
                 # Dec 2026: For You learns from the viewer's own last 3 days - creators they finish move up,
                 # creators they swipe away twice (never finishing) move to the back (server only)
-                "fy_taste")
+                "fy_taste",
+                # Dec 2026, app 2.3.83: a live challenge pops up now and then in For You and New (and on
+                # top of Trending): about 1 in 3 pages, max 3 a day, "Not now" hides it 3 days
+                "feed_challenge")
 
 
 @router.get("/features")

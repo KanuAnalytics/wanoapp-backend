@@ -25,7 +25,9 @@ NEEDS = {"boost": "points", "earnings": "points", "tv_play": "tv_series",
          # "Hire a creator" up front only makes sense with Hire a creator on.
          "hire_front": "hire",
          # The livelier challenge pages sit on challenges and their visual version.
-         "challenge_live": "challenge_plus"}
+         "challenge_live": "challenge_plus",
+         # Challenge cards in the feeds need challenges (and their visual version for the cover).
+         "feed_challenge": "challenge_plus"}
 
 _lock = asyncio.Lock()
 
