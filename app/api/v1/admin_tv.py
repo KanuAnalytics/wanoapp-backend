@@ -71,8 +71,12 @@ async def one(title_id: str, admin: str = Depends(require_admin)):
 @router.put("/titles/{title_id}")
 async def update(title_id: str, body: tv_admin.TitleIn, admin: str = Depends(require_admin)):
     db = get_database()
+    before = await db.tv_titles.find_one({"_id": tv_admin._oid(title_id)}, {"owner_email": 1}) or {}
     out = await tv_admin.update_title(db, title_id, body)
     await admin_log.record(db, admin, "tv_title_edited", {"title": title_id})
+    if (before.get("owner_email") or "") != (out.get("owner_email") or ""):
+        await admin_log.record(db, admin, "tv_owner_set", {"title": title_id, "from": before.get("owner_email") or "",
+                                                           "to": out.get("owner_email") or ""})
     return out
 
 
@@ -288,3 +292,97 @@ async def story_set(title_id: str, body: StoryIn, admin: str = Depends(require_a
     await admin_log.record(db, admin, "tv_story", {"title": title_id[:40], **story})
     tv_more.clear_cache()
     return {"story": story}
+
+
+# ---------------------------------------------------------------- monthly reports to owners (Dec 2026)
+
+class OwnerIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    owner_email: str = Field(..., min_length=5, max_length=200)
+    owner_name: str = Field("", max_length=120)
+
+
+class ReportIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    month: str = Field("", max_length=7)
+    to: str = Field("", max_length=200)
+
+
+def _month(m: str) -> str:
+    from datetime import datetime
+    from app.services import tv_reports
+    m = m or tv_reports.previous_month(datetime.utcnow())
+    try:
+        tv_reports.month_of(m)
+    except ValueError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
+    return m
+
+
+@router.get("/reports")
+async def reports(admin: str = Depends(require_admin)):
+    """Every title, its owner email (who gets the monthly report) and its last report."""
+    from app.services import tv_reports
+    return await tv_reports.owners(get_database())
+
+
+@router.put("/titles/{title_id}/owner")
+async def set_owner(title_id: str, body: OwnerIn, admin: str = Depends(require_admin)):
+    """Set who gets this title's monthly report. Works on live titles too, without the full form."""
+    from datetime import datetime
+    db = get_database()
+    email = tv_admin.clean_email(body.owner_email)
+    if not email:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The owner's email doesn't look right")
+    doc = await tv_admin._get(db, title_id)
+    await db.tv_titles.update_one({"_id": doc["_id"]}, {"$set": {
+        "owner_email": email, "owner_name": body.owner_name.strip()[:120], "owner_source": "team",
+        "owner_set_at": datetime.utcnow(), "owner_set_by": admin}})
+    await admin_log.record(db, admin, "tv_owner_set", {"title": title_id, "from": doc.get("owner_email") or "", "to": email})
+    return await tv_admin.get_title(db, title_id)
+
+
+@router.post("/reports/autofill")
+async def autofill(admin: str = Depends(require_admin)):
+    """Fill missing owner emails from the filmmakers' submissions (never overwrites one the team typed)."""
+    from app.services import tv_reports
+    db = get_database()
+    n = await tv_reports.autofill_owners(db)
+    await admin_log.record(db, admin, "tv_owner_autofill", {"filled": n})
+    return {"filled": n, **(await tv_reports.owners(db))}
+
+
+@router.post("/titles/{title_id}/report/preview")
+async def report_preview(title_id: str, body: ReportIn, admin: str = Depends(require_admin)):
+    """The report as the owner would get it, for a month (default: last month). Sends nothing."""
+    from app.services import tv_reports
+    db = get_database()
+    doc = await tv_admin._get(db, title_id)
+    rep = await tv_reports.build(db, doc, _month(body.month))
+    subject, text, html = tv_reports.render(rep, doc.get("owner_name") or "")
+    return {"subject": subject, "text": text, "html": html, "report": rep, "to": doc.get("owner_email") or ""}
+
+
+@router.post("/titles/{title_id}/report/test")
+async def report_test(title_id: str, body: ReportIn, admin: str = Depends(require_admin)):
+    """Send this title's report to the given email (yours), marked [Test]. The owner gets nothing."""
+    from app.services import tv_reports
+    db = get_database()
+    doc = await tv_admin._get(db, title_id)
+    out = await tv_reports.send_one(db, doc, _month(body.month), to=body.to, test=True)
+    await admin_log.record(db, admin, "tv_report_test", {"title": title_id, "to": out.get("to")})
+    out.pop("report", None)
+    return out
+
+
+@router.post("/reports/send-now")
+async def reports_send_now(admin: str = Depends(require_admin)):
+    """Send last month's reports now to every owner who hasn't had theirs (switch must be on).
+    Safe to press twice: each title gets one report per month."""
+    from app.services import tv_reports
+    db = get_database()
+    if not await tv_reports.on(db):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Turn on the tv_monthly_reports switch first")
+    out = await tv_reports.run(db, force=True)
+    await admin_log.record(db, admin, "tv_reports_sent", out)
+    return out

@@ -20,7 +20,7 @@ KEYS = {"points", "boost", "earnings", "replies", "challenges", "sounds", "city"
         "chat_media", "groups_more", "groups_prompt", "groups_roundup", "abuse_hash", "groups_polish", "error_reports", "tv_redesign", "music_plus",
         "hire", "starter_boost", "invite_posted", "feed_tune", "country_hop",
         "business", "promote", "challenge_sponsor", "ui_alive",
-        "bring_in", "mark_check", "tiktok_verify", "fan_link", "founding", "earn_page", "chat_look"}
+        "bring_in", "mark_check", "tiktok_verify", "fan_link", "founding", "earn_page", "chat_look", "tv_monthly_reports"}
 
 
 async def _features(client):

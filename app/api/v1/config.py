@@ -139,7 +139,9 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 "bring_in", "mark_check", "tiktok_verify", "fan_link", "founding", "earn_page",
                 # Dec 2026, app 2.3.82: chats and profiles that feel like the big apps (one bubble color,
                 # owner posts as cards, "here now" in groups, link previews, one strong Follow button)
-                "chat_look")
+                "chat_look",
+                # Dec 2026: Wano TV owners get last month's numbers by email on the 1st of each month
+                "tv_monthly_reports")
 
 
 @router.get("/features")

@@ -1,12 +1,13 @@
 """Bounded, anonymous playback sessions, separate from title popularity."""
 import hashlib
+import re
 from datetime import datetime, timedelta
 from bson import ObjectId
 from fastapi import HTTPException
 from app.services import tv_release
 
 
-async def record(db, title_id, viewer, body):
+async def record(db, title_id, viewer, body, country: str = ""):
     if not ObjectId.is_valid(title_id):
         raise HTTPException(400, "Invalid title ID")
     doc = await db.tv_titles.find_one({"_id": ObjectId(title_id)})
@@ -33,7 +34,9 @@ async def record(db, title_id, viewer, body):
         await _note_error(db, doc["_id"], body, now)
     position = min(float(body.position), float(body.duration)) if body.duration else 0
     await db.tv_playback_sessions.update_one({"_id": key}, {
-        "$setOnInsert": {"title_id": doc["_id"], "viewer": hashed, "episode": body.episode, "trailer": trailer, "created_at": now},
+        "$setOnInsert": {"title_id": doc["_id"], "viewer": hashed, "episode": body.episode, "trailer": trailer, "created_at": now,
+                         # Dec 2026: the viewer's country (2 letters) for the owners' monthly report; "" if unknown.
+                         "country": country if isinstance(country, str) and re.fullmatch(r"[A-Z]{2}", country or "") else ""},
         "$set": {"updated_at": now}, "$max": {"position": position, "duration": float(body.duration),
             "started": int(body.kind in ("play_start", "trailer_start", "progress", "complete")),
             "completed": int(body.kind == "complete"), "failed": int(body.kind == "error")}}, upsert=True)

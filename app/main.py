@@ -127,11 +127,16 @@ async def lifespan(app: FastAPI):
     nudity_loop.start()  # Nudity check of new posts and profile pictures ("nudity_check" switch)
     from app.services.groups_plus import groups_loop
     groups_loop.start()  # Group event reminders, Wano's weekly prompt, daily round-ups (switches, off)
+    from app.services.tv_reports import tv_reports_loop, ensure_indexes as _tvr_idx
+    await _tvr_idx(get_database())
+    tv_reports_loop.start()  # Monthly Wano TV reports to each title's owner ("tv_monthly_reports" switch)
     yield
     # Shutdown
     repair = getattr(app.state, "recombee_repair", None)
     if repair is not None and not repair.done():
         repair.cancel()                     # don't leave it running past shutdown
+    from app.services.tv_reports import tv_reports_loop
+    await tv_reports_loop.stop()
     await groups_loop.stop()
     await nudity_loop.stop()
     await small_images_loop.stop()

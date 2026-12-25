@@ -133,7 +133,7 @@ $("logout").addEventListener("click", () => logout());
 
 const PAGES = [
   ["overview", "Overview"], ["payouts", "Payouts"], ["pool", "Cash pool"], ["creators", "Creators"], ["paidcreators", "Paid creators"], ["political", "Political posts"],
-  ["kampala", "Kampala growth"], ["whatsapp", "WhatsApp"], ["moderation", "Reported posts"], ["messagereports", "Reported messages"], ["quickreports", "Reported quick posts"], ["commentreports", "Reported comments"], ["safety", "Safety record"], ["mod", "Moderation"], ["staff", "Staff"], ["team", "Wano Team"], ["whatsnew", "What's new"], ["groups", "Groups"], ["hirejobs", "Hire jobs"], ["business", "Business & Promote"], ["bringin", "Creators coming over"], ["challenges", "Challenges"], ["picks", "Wano Picks"], ["studio", "Studio"], ["music", "Music library"], ["cities", "Cities"], ["categories", "Categories"], ["films", "Film submissions"], ["tvtitles", "Wano TV titles"], ["tvnumbers", "Wano TV numbers"], ["tvstrip", "Wano TV strip"], ["siteenq", "Website enquiries"], ["sitemail", "Mailing list"], ["sitedel", "Account deletion"], ["flyers", "Local flyers"], ["places", "Places"], ["failedups", "Failed uploads"], ["switches", "Feature switches"], ["updates", "Force update"], ["speed", "Speed"], ["storage", "Video storage"], ["log", "Activity log"],
+  ["kampala", "Kampala growth"], ["whatsapp", "WhatsApp"], ["moderation", "Reported posts"], ["messagereports", "Reported messages"], ["quickreports", "Reported quick posts"], ["commentreports", "Reported comments"], ["safety", "Safety record"], ["mod", "Moderation"], ["staff", "Staff"], ["team", "Wano Team"], ["whatsnew", "What's new"], ["groups", "Groups"], ["hirejobs", "Hire jobs"], ["business", "Business & Promote"], ["bringin", "Creators coming over"], ["challenges", "Challenges"], ["picks", "Wano Picks"], ["studio", "Studio"], ["music", "Music library"], ["cities", "Cities"], ["categories", "Categories"], ["films", "Film submissions"], ["tvtitles", "Wano TV titles"], ["tvnumbers", "Wano TV numbers"], ["tvstrip", "Wano TV strip"], ["tvreports", "Wano TV owner reports"], ["siteenq", "Website enquiries"], ["sitemail", "Mailing list"], ["sitedel", "Account deletion"], ["flyers", "Local flyers"], ["places", "Places"], ["failedups", "Failed uploads"], ["switches", "Feature switches"], ["updates", "Force update"], ["speed", "Speed"], ["storage", "Video storage"], ["log", "Activity log"],
 ];
 let current = "overview";
 const counts = {};
@@ -175,6 +175,7 @@ const FEATURES = {
   fan_link: ["Fan link (app 2.3.82)", "A creator's invite link becomes \"Follow @name on Wano\" for their TikTok/Instagram bio; anyone who joins through it follows them at once. Fan badge at 100 fans with a phone number. Needs Find friends."],
   founding: ["Founding Creators (app 2.3.82)", "The first 100 creators per country, approved in Creators coming over, get a numbered badge for good. Needs 18+, a phone, 3 new (not brought-in) videos in 60 days and no warnings. Can be taken back for reposting."],
   earn_page: ["How you earn page (app 2.3.82)", "One honest screen of every way creators grow and earn, each marked Open, Not yet or Coming. Never promises cash that's switched off."],
+  tv_monthly_reports: ["Monthly Wano TV reports to owners", "On the 1st of every month (09:00 Kampala) each Wano TV title's owner gets last month's numbers by email: plays, watched to the end, average time watched, where viewers stop, My list adds, all-time plays and top countries (only countries with 20+ viewers). Real plays only; one person's repeat plays in a day count once. One report per title per month, never two. Owners are set in Wano TV owner reports. Off: no reports are sent."],
   chat_look: ["Chats and profiles that feel like the big apps (app 2.3.82)", "One bubble color for your messages in private chats and groups, owner announcements in groups shown as clean post cards, shared videos without a box around them, \"N here now\" under the group name, blurred previews instead of grey \"Tap to load\" blocks, preview cards for links (made by Wano's server, with the safe-link check), and on profiles one strong Follow button, Message as an outline, \"Show me…\" moved to the menu, scrolling badges, Videos / Reposts / Liked tabs and \"New\" instead of 0 views. Off: exactly as before."],
   ui_alive: ["The app answers every touch (app 2.3.82)", "Buttons and chips dip when pressed and spring back, meaningful taps get a light buzz (throttled, so mashing a button never shakes the phone non-stop), picked chips show a tick, cards get soft depth, and the tab bar gives a small hop and a green dot. People with Reduce Motion on get no movement. Off: exactly as before."],
   challenge_sponsor: ["Sponsored challenges (app 2.3.82)", "A brand pays Wano to run a challenge: \"Sponsored by\", its logo and the prize (which the brand pays the winners itself) show on the challenge. Set in Challenges > Sponsor. A sponsored challenge only shows in its countries; adults-only ones only to known adults. Betting, loans, crypto and adult brands are refused."],
@@ -1726,7 +1727,7 @@ const RENDER = {
     const table = r.items.length ? el("table", {}, el("thead", {}, el("tr", {}, ...["", "Title", "Status", "Film", "Subtitles", "Ready?", ""].map((h) => el("th", { text: h })))),
       el("tbody", {}, ...r.items.map((t) => el("tr", {},
         el("td", {}, safeUrl(t.poster) ? el("img", { src: t.poster, alt: "", style: "width: 40px; height: 60px; object-fit: cover; border-radius: 4px;" }) : null),
-        el("td", {}, el("div", { style: "font-weight: 600;", text: t.title }), el("div", { class: "small muted", text: `${t.type === "series" ? `Series · ${t.episodes} episodes` : "Film"} · ${t.age_rating || ""}` })),
+        el("td", {}, el("div", { style: "font-weight: 600;", text: t.title }), el("div", { class: "small muted", text: `${t.type === "series" ? `Series · ${t.episodes} episodes` : "Film"} · ${t.age_rating || "no rating"} · ${t.owner_email || "no owner email"}` })),
         el("td", { text: STATUS[t.status] + (t.status === "coming_soon" && t.coming_at ? ` (${t.coming_at})` : "") }),
         el("td", { text: t.film === "cloudflare" ? "Cloudflare" : t.film === "spaces" ? "Spaces" : (t.episodes ? "In episodes" : "—") }),
         el("td", { text: String(t.captions) }),
@@ -1737,6 +1738,50 @@ const RENDER = {
       el("div", { class: "row", style: "gap: 8px; margin-bottom: 12px;" }, el("button", { class: "btn", text: "New title", onclick: () => tvEditor(main, detail, null) })),
       el("div", { class: "card" }, table), detail);
     if (openId) tvEditor(main, detail, openId);
+  },
+
+  async tvreports(main) {
+    const r = await api("GET", "/admin/tv/reports");
+    const box = el("div");
+    const set = (row) => {
+      const em = el("input", { type: "email", maxlength: 200, placeholder: "owner@example.com" }); em.value = row.owner_email || "";
+      const nm = el("input", { type: "text", maxlength: 120, placeholder: "Name (optional)" }); nm.value = row.owner_name || "";
+      return el("div", { class: "row", style: "gap: 6px;" }, em, nm, el("button", { class: "btn small", text: "Save", onclick: async (e) => {
+        if (await act(e.target, () => api("PUT", `/admin/tv/titles/${row.id}/owner`, { owner_email: em.value.trim(), owner_name: nm.value.trim() }), "Saved")) RENDER.tvreports(main);
+      } }));
+    };
+    const preview = async (row, btn) => {
+      const out = await act(btn, () => api("POST", `/admin/tv/titles/${row.id}/report/preview`, { month: r.next_month }));
+      if (!out) return;
+      const frame = el("iframe", { sandbox: "", style: "width: 100%; height: 640px; border: 1px solid #ddd; border-radius: 8px; background: #fff;" });
+      frame.srcdoc = out.html;
+      const to = el("input", { type: "email", placeholder: "Your email for a test" });
+      box.replaceChildren(el("div", { class: "card" }, el("h3", { text: out.subject }),
+        el("div", { class: "small muted", text: `Goes to: ${out.to || "nobody yet: add the owner's email"}` }), frame,
+        el("div", { class: "row", style: "gap: 6px; margin-top: 8px;" }, to, el("button", { class: "btn small secondary", text: "Send me a test", onclick: async (e) => {
+          const res = await act(e.target, () => api("POST", `/admin/tv/titles/${row.id}/report/test`, { month: r.next_month, to: to.value.trim() }));
+          if (res) toast(res.sent ? `Test sent to ${res.to}` : (res.reason || "Couldn't send"), !res.sent);
+        } }))));
+      box.scrollIntoView({ behavior: "smooth" });
+    };
+    const rows = r.rows.map((row) => el("tr", {},
+      el("td", {}, el("div", { style: "font-weight: 600;", text: row.title }), el("div", { class: "small muted", text: row.status + (row.submission_ref ? ` · ${row.submission_ref}` : "") })),
+      el("td", {}, set(row), row.ok ? el("div", { class: "small muted", text: row.owner_source === "submission" ? "From their submission" : "Typed by the team" }) : el("div", { class: "small", style: "color: #B91C1C; font-weight: 600;", text: "Missing: no report can be sent" })),
+      el("td", { class: "small", text: row.last ? `${row.last.month}: ${row.last.state}${row.last.to ? " to " + row.last.to : ""}` : "None yet" }),
+      el("td", {}, el("button", { class: "btn small secondary", text: "Preview", onclick: (e) => preview(row, e.target) }))));
+    main.replaceChildren(...head("Wano TV owner reports", "Wano posts every title on Wano TV. Each title's owner gets last month's numbers by email on the 1st of every month (09:00 Kampala), from the tv_monthly_reports switch. Each title gets one report a month, never two."),
+      el("div", { class: "card" },
+        el("p", {}, el("b", { text: r.on ? "Sending is ON." : "Sending is OFF" }), r.on ? " Reports go out automatically on the 1st." : " (turn on tv_monthly_reports in Feature switches)."),
+        r.missing_live ? el("p", { style: "color: #B91C1C; font-weight: 600;", text: `${r.missing_live} live title(s) have no owner email. Add them below.` }) : el("p", { class: "muted", text: "Every live title has an owner email." }),
+        el("div", { class: "row", style: "gap: 8px;" },
+          el("button", { class: "btn small secondary", text: "Fill from submissions", onclick: async (e) => { const o = await act(e.target, () => api("POST", "/admin/tv/reports/autofill"), "Done"); if (o) { toast(`Filled ${o.filled}`); RENDER.tvreports(main); } } }),
+          el("button", { class: "btn small", text: `Send ${r.next_month} reports now`, onclick: async (e) => {
+            if (!confirm(`Email the ${r.next_month} report to every owner who hasn't had it yet?`)) return;
+            const o = await act(e.target, () => api("POST", "/admin/tv/reports/send-now"));
+            if (o) { toast(`Sent ${o.sent}, failed ${o.failed}, missing email ${o.missing_owner}`); RENDER.tvreports(main); }
+          } }))),
+      el("div", { class: "card" }, el("table", {}, el("thead", {}, el("tr", {}, ...["Title", "Owner (gets the report)", "Last report", ""].map((h) => el("th", { text: h })))), el("tbody", {}, ...rows))),
+      box);
   },
 
   async tvnumbers(main, days) {
@@ -2513,7 +2558,11 @@ async function tvEditor(main, box, id) {
     type: el("select", {}, el("option", { value: "movie", text: "Film", selected: t.type !== "series" }), el("option", { value: "series", text: "Series", selected: t.type === "series" })),
     genres: inp((t.genres || []).join(", "), { placeholder: "Documentary, Drama" }), year: inp(t.year || new Date().getFullYear(), { type: "number" }),
     release_date: inp(t.release_date ? String(t.release_date).slice(0, 10) : "", { type: "date" }), duration_minutes: inp(t.duration_minutes || 0, { type: "number" }),
-    age_rating: inp(t.age_rating || "All", { maxlength: 10, placeholder: "All, 13+, 16+, 18+" }), description: inp(t.description, { maxlength: 300, placeholder: "One line" }),
+    age_rating: el("select", {}, el("option", { value: "", text: "Pick a rating…" }), ...["All", "7+", "13+", "16+", "18+"].map((x) => el("option", { value: x, text: x === "All" ? "All ages" : x, selected: t.age_rating === x }))),
+    owner_name: inp(t.owner_name, { maxlength: 120, placeholder: "Filmmaker or company" }),
+    owner_email: inp(t.owner_email, { maxlength: 200, type: "email", placeholder: "owner@example.com" }),
+    submission_ref: inp(t.submission_ref, { maxlength: 12, placeholder: "WTV-000123 (if it came through the submit form)" }),
+    description: inp(t.description, { maxlength: 300, placeholder: "One line" }),
     synopsis: area(t.synopsis, 5), poster: inp(t.poster), backdrop: inp(t.backdrop), thumb: inp((t.trailer || {}).thumbnail),
     trailer: inp((t.trailer || {}).video_url, { placeholder: "https://… (public trailer link)" }), trailer_s: inp((t.trailer || {}).duration_seconds || 0, { type: "number" }),
     director: inp((t.credits || {}).director), cast: inp(((t.credits || {}).cast || []).join(", ")), production: inp((t.credits || {}).production),
@@ -2541,7 +2590,8 @@ async function tvEditor(main, box, id) {
   const body = () => ({
     slug: f.slug.value.trim(), title: f.title.value.trim(), type: f.type.value,
     genres: f.genres.value.split(",").map((g) => g.trim()).filter(Boolean), year: Number(f.year.value) || 0,
-    release_date: f.release_date.value || null, duration_minutes: Number(f.duration_minutes.value) || 0, age_rating: f.age_rating.value.trim() || "All",
+    release_date: f.release_date.value || null, duration_minutes: Number(f.duration_minutes.value) || 0, age_rating: f.age_rating.value,
+    owner_name: f.owner_name.value.trim(), owner_email: f.owner_email.value.trim(), submission_ref: f.submission_ref.value.trim().toUpperCase(),
     description: f.description.value.trim(), synopsis: f.synopsis.value.trim(), poster: f.poster.value.trim(), backdrop: f.backdrop.value.trim(),
     trailer: { thumbnail: f.thumb.value.trim(), video_url: f.trailer.value.trim(), duration_seconds: Number(f.trailer_s.value) || 0 },
     credits: { director: f.director.value.trim(), production: f.production.value.trim(), distributor: f.distributor.value.trim(),
@@ -2596,6 +2646,8 @@ async function tvEditor(main, box, id) {
       el("div", {}, field("Title", f.title), field("Web address (slug)", f.slug, "wanoafrica.com/tv/<this>. Lower case and dashes."),
         field("Kind", f.type), field("Genres", f.genres, "Comma separated. Not \"Series\" or \"Film\"."),
         el("div", { class: "row", style: "gap: 8px;" }, field("Year", f.year), field("Release date", f.release_date), field("Minutes", f.duration_minutes), field("Rating", f.age_rating)),
+        field("Owner's email (monthly report)", f.owner_email, "Wano posts the film; the owner never uploads. They get last month's numbers here on the 1st of every month. Needed before Live."),
+        field("Owner's name", f.owner_name), field("Submission reference", f.submission_ref, "Fills the owner's email from their submission if you leave it empty."),
         field("One-line description", f.description), field("Story (synopsis)", f.synopsis),
         field("Coming soon date (optional)", f.coming_at, "Shown on the Coming soon row."),
         field("Automatic series premiere (UTC)", f.premiere_at, "19:00 Tanzania = 16:00 UTC. Only ready, released episodes become playable."),

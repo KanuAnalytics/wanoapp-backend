@@ -32,6 +32,16 @@ logger = logging.getLogger(__name__)
 STATUSES = ("live", "hidden", "coming_soon")
 SLUG = r"^[a-z0-9]+(-[a-z0-9]+)*$"
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# Dec 2026: every title has one of these ratings (no silent "All" default) and an
+# owner email that gets the monthly report (app/services/tv_reports.py).
+RATINGS = ("All", "7+", "13+", "16+", "18+")
+_EMAIL = re.compile(r"^[^@\s<>\"',;]+@[^@\s<>\"',;]+\.[^@\s<>\"',;]{2,}$")
+_REF = re.compile(r"^WTV-\d{6}$")
+
+
+def clean_email(v) -> str:
+    v = (v or "").strip().lower() if isinstance(v, str) else ""
+    return v if len(v) <= 200 and _EMAIL.match(v) else ""
 
 
 def _https_or_blank(v):
@@ -84,7 +94,7 @@ class TitleIn(BaseModel):
     year: int = Field(..., ge=1900, le=2100)
     release_date: Optional[str] = None
     duration_minutes: int = Field(0, ge=0, le=1000)
-    age_rating: str = Field("All", min_length=1, max_length=10)
+    age_rating: str = Field("", max_length=10)
     description: str = Field("", max_length=300)
     synopsis: str = Field("", max_length=5000)
     poster: str = ""
@@ -102,6 +112,34 @@ class TitleIn(BaseModel):
     languages: List[str] = Field(default_factory=list, max_length=6)       # ISO codes: en, fr, sw …
     # tv_clip_it: the licence lets viewers post clips of this title.
     clips_allowed: StrictBool = False
+    # Monthly reports (Dec 2026): who owns this title and gets its report each month.
+    owner_name: str = Field("", max_length=120)
+    owner_email: str = Field("", max_length=200)
+    submission_ref: str = Field("", max_length=12)
+
+    @field_validator("owner_email")
+    @classmethod
+    def _owner_email(cls, v):
+        v = (v or "").strip()
+        if v and not clean_email(v):
+            raise ValueError("The owner's email doesn't look right")
+        return clean_email(v)
+
+    @field_validator("submission_ref")
+    @classmethod
+    def _ref(cls, v):
+        v = (v or "").strip().upper()
+        if v and not _REF.match(v):
+            raise ValueError("A submission reference looks like WTV-000123")
+        return v
+
+    @field_validator("age_rating")
+    @classmethod
+    def _rating(cls, v):
+        v = (v or "").strip()
+        if v and v not in RATINGS:
+            raise ValueError("Pick a rating: " + ", ".join(RATINGS))
+        return v
 
     @field_validator("premiere_at", mode="before")
     @classmethod
@@ -222,6 +260,10 @@ def problems(doc: dict) -> List[str]:
         out.append("Needs a director in the credits")
     if not doc.get("release_date"):
         out.append("Needs a release date")
+    if doc.get("age_rating") not in RATINGS:
+        out.append("Needs an age rating (" + ", ".join(RATINGS) + ")")
+    if not clean_email(doc.get("owner_email")):
+        out.append("Needs the owner's email (they get a report every month)")
     from app.services.tv_release import released
     eps = [e for e in _episodes(doc) if released(e)]
     if doc.get("type") == "series" and _episodes(doc):
@@ -259,6 +301,7 @@ def row(doc: dict) -> dict:
     eps = _episodes(doc)
     return {"id": str(doc["_id"]), "slug": doc.get("slug"), "title": doc.get("title"), "type": doc.get("type"),
             "status": status_of(doc), "poster": doc.get("poster"), "age_rating": doc.get("age_rating"),
+            "owner_email": doc.get("owner_email") or "", "owner_name": doc.get("owner_name") or "",
             "coming_at": doc.get("coming_at"), "premiere_at": doc.get("premiere_at"), "episodes": len(eps), "captions": len(doc.get("captions") or []),
             "film": "cloudflare" if tv_cf.valid_uid(doc.get("cf_uid")) else ("spaces" if doc.get("video_url") else ""),
             "downloadable": tv_more.downloadable(doc), "notified_at": doc.get("notified_at"),
@@ -333,7 +376,7 @@ async def update_title(db, title_id: str, body: TitleIn) -> dict:
         f.pop("premiere_at", None)
     # An admin page from before 2.3.63 (cached in a browser) doesn't send these:
     # keep what the title has instead of wiping it.
-    for k in ("countries", "languages", "clips_allowed"):
+    for k in ("countries", "languages", "clips_allowed", "owner_name", "owner_email", "submission_ref"):
         if k not in body.model_fields_set:
             f.pop(k, None)
     # A pasted Spaces link replaces a Cloudflare film; an untouched field keeps it.

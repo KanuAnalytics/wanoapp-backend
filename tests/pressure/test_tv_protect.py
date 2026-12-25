@@ -77,6 +77,7 @@ async def _title(db, folder, **extra):
         "credits": {"director": "Eilmer Bahri", "cast": [], "production": "Ondore Media", "distributor": "Wano TV"},
         "poster": f"{CDN}/wano-tv/{folder}/poster.jpg", "backdrop": f"{CDN}/wano-tv/{folder}/land.jpg",
         "video_url": f"{CDN}/wano-tv/{folder}/master.m3u8", "is_active": True, "popularity": 1,
+        "owner_email": "owner@film.test",   # Dec 2026: every title has its owner's email (monthly report)
         "captions": [{"language": "en", "label": "English", "url": f"{CDN}/wano-tv/{folder}/subs/en/index.m3u8"}],
     }
     doc.update(extra)

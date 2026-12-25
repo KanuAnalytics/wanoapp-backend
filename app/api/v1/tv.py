@@ -562,10 +562,12 @@ class PlaybackEventIn(_BM):
 @router.post("/titles/{title_id}/events")
 async def playback_event(title_id: str, body: PlaybackEventIn,
                          current_user: Optional[str] = Depends(get_optional_active_user),
-                         x_device_id: Optional[str] = Header(None, alias="X-Device-Id")):
-    from app.services import tv_analytics
+                         x_device_id: Optional[str] = Header(None, alias="X-Device-Id"),
+                         cf_ipcountry: Optional[str] = Header(None, alias="CF-IPCountry")):
+    from app.services import tv_analytics, tv_reports
     viewer = current_user or recommendations.anon_id(x_device_id)
-    return await tv_analytics.record(get_database(), title_id, viewer, body)
+    country = await tv_reports.viewer_country(get_database(), current_user, cf_ipcountry)
+    return await tv_analytics.record(get_database(), title_id, viewer, body, country)
 
 
 class ClipIn(_BM):

@@ -101,7 +101,8 @@ def new_title(**kw):
          "backdrop": f"{CDN}/wano-tv/harmattan/art/b.jpg",
          "trailer": {"thumbnail": f"{CDN}/wano-tv/harmattan/art/t.jpg", "video_url": "", "duration_seconds": 0},
          "credits": {"director": "Ama Mensah", "production": "Ondore Media", "distributor": "Wano TV",
-                     "cast": ["Kofi"], "people": [{"name": "Ama Mensah", "role": "Director"}]}}
+                     "cast": ["Kofi"], "people": [{"name": "Ama Mensah", "role": "Director"}]},
+         "owner_email": "ama@harmattan.test"}   # Dec 2026: no title goes live without its owner's email
     t.update(kw)
     return t
 
