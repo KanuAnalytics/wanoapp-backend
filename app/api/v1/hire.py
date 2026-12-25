@@ -20,6 +20,8 @@ class JobIn(BaseModel):
     currency: StrictStr = Field(max_length=4)
     place_id: Optional[StrictStr] = Field(None, max_length=80)
     level: Literal["ready", "pro"] = "ready"
+    # hire_front: a job for one Hire-ready creator (from their profile)
+    invite: Optional[StrictStr] = Field(None, max_length=40)
 
 
 class ApplyIn(BaseModel):
@@ -78,7 +80,7 @@ async def _db():
 @router.post("/jobs", status_code=201)
 async def post_job(body: JobIn, me: str = Depends(get_current_active_user)):
     return await svc.create(await _db(), me, text=body.text, pay=body.pay, currency=body.currency,
-                            place_id=body.place_id, level=body.level)
+                            place_id=body.place_id, level=body.level, invite=body.invite)
 
 
 @router.get("/jobs")

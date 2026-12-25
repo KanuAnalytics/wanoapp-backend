@@ -196,6 +196,9 @@ def out(job: dict, me: Optional[ObjectId], people: dict, now: Optional[datetime]
         "video_id": str(job["video_id"]) if job.get("video_id") else None,
         "created_at": job["created_at"].isoformat() + "Z", "closes_at": job["expires_at"].isoformat() + "Z",
         "rated": bool((mine and job.get("rating_by_poster")) or (me and picked == me and job.get("rating_by_creator"))),
+        # hire_front: asked directly (only that creator sees it)
+        "for_you": bool(me and job.get("invite") == me),
+        "direct": bool(job.get("invite")),
     }
     if mine:
         o["applicants"] = [{**(_person(people.get(a["user_id"])) or {"id": str(a["user_id"])}),
@@ -223,7 +226,11 @@ async def _people(db, jobs: List[dict]) -> dict:
 
 
 # ------------------------------------------------------------------ posting
-async def create(db, me_id: str, *, text, pay, currency, place_id: Optional[str] = None, level: str = "ready") -> dict:
+FRONT_SWITCH = "hire_front"   # "Hire a creator" up front, and the Hire button on profiles
+
+
+async def create(db, me_id: str, *, text, pay, currency, place_id: Optional[str] = None, level: str = "ready",
+                 invite: Optional[str] = None) -> dict:
     from app.services import comment_guard, safe_mod, show_me
     await safe_mod.ensure_can(db, me_id, "post jobs")
     me = await _user(db, me_id)
@@ -242,6 +249,22 @@ async def create(db, me_id: str, *, text, pay, currency, place_id: Optional[str]
         raise HTTPException(status_code=422, detail="Pick who can apply")
     doc = {"text": t, "pay": amount, "currency": cur, "by": me["_id"], "created_at": _now(), "level": level,
            "expires_at": _now() + timedelta(days=LIFE_DAYS), "applicants": [], "reports": [], "country": country}
+    # hire_front: "Hire" on a creator's profile. The job is shown to that creator
+    # only; they're asked once it's live. Only Hire-ready creators can be asked, in
+    # the poster's country, never someone either side blocked (so it can't be used
+    # to message strangers). All the usual job checks above still apply.
+    target = None
+    if invite:
+        from app.services import creator_push, show_me
+        if not await creator_push.on(db, FRONT_SWITCH):
+            raise HTTPException(status_code=404, detail="Not found")
+        target = await db.users.find_one({"_id": _oid(invite, "That creator isn't available"), "is_active": {"$ne": False},
+                                          "is_banned": {"$ne": True}})
+        if not target or not is_hire_ready(target) or target["_id"] == me["_id"]:
+            raise HTTPException(status_code=404, detail="That creator isn't taking jobs right now")
+        if show_me._blocked({**me}, {**target}):
+            raise HTTPException(status_code=404, detail="That creator isn't taking jobs right now")
+        doc["invite"] = target["_id"]
     if place_id:
         from app.services import places
         p = await places.get(db, place_id)
@@ -256,14 +279,31 @@ async def create(db, me_id: str, *, text, pay, currency, place_id: Optional[str]
     if not await _take(db, f"post:{me['_id']}", JOBS_PER_DAY):
         raise HTTPException(status_code=429, detail=f"You can post {JOBS_PER_DAY} jobs a day")
     approved = await db.hire_jobs.count_documents({"by": me["_id"], "approved": True})
+    if target is not None and _country(target) and doc["country"] != _country(target):
+        raise HTTPException(status_code=422, detail="That creator is in another country")
     doc["state"] = "open" if approved >= REVIEW_FIRST else "review"
     res = await db.hire_jobs.insert_one(doc)
     doc["_id"] = res.inserted_id
+    if target is not None and doc["state"] == "open":
+        await _ask_invited(db, doc, me)
     return out(doc, me["_id"], {me["_id"]: me})
 
 
 def _visible_q(now: datetime) -> dict:
     return {"state": "open", "expires_at": {"$gt": now}, "hidden": {"$ne": True}}
+
+
+def _for_me(me_id) -> dict:
+    """Open jobs plus jobs addressed to me; never someone else's direct job."""
+    return {"$or": [{"invite": {"$exists": False}}, {"invite": None}, {"invite": me_id}]}
+
+
+async def _ask_invited(db, job: dict, poster: Optional[dict] = None):
+    poster = poster or await db.users.find_one({"_id": job["by"]}, {"username": 1, "display_name": 1}) or {}
+    who = poster.get("display_name") or (f"@{poster['username']}" if poster.get("username") else "A business")
+    await _push_one(db, job["invite"], "Someone wants to hire you",
+                    f"{who} wants you to film: “{job['text'][:60]}”",
+                    {"type": "hire_invite", "job_id": str(job["_id"])})
 
 
 async def for_creator(db, me_id: str) -> dict:
@@ -276,7 +316,7 @@ async def for_creator(db, me_id: str) -> dict:
         return {"jobs": [], "can_apply": False, "why": "Set your country in your profile to see jobs", "country": None,
                 "can_post": False, "why_post": "Set your country in your profile to post jobs"}
     q = {**_visible_q(now), "country": country, "by": {"$ne": me["_id"]},
-         "reports.user_id": {"$ne": me["_id"]}}
+         "reports.user_id": {"$ne": me["_id"]}, **_for_me(me["_id"])}
     rows = await db.hire_jobs.find(q).sort("created_at", -1).limit(LIST_MAX * 3).to_list(LIST_MAX * 3)
     blocked = show_me._ids(me.get("blocked_users")) | show_me._ids(me.get("blocked_by"))
     # Either side's own list counts, even if the other side's copy is missing.
@@ -338,6 +378,7 @@ async def one(db, me_id: str, jid: str) -> dict:
     if not involved:
         now = _now()
         if (j.get("state") != "open" or j.get("hidden") or j["expires_at"] <= now or j.get("country") != _country(me)
+                or (j.get("invite") and j["invite"] != me["_id"])
                 or any(r.get("user_id") == me["_id"] for r in j.get("reports") or [])):
             raise HTTPException(status_code=404, detail="This job has closed")
     people = await _people(db, [j])
@@ -385,6 +426,8 @@ async def apply(db, me_id: str, jid: str, note: str = "") -> dict:
     now = _now()
     j = await db.hire_jobs.find_one({"_id": _oid(jid), **_visible_q(now)})
     if not j or j.get("country") != _country(me):
+        raise HTTPException(status_code=404, detail="This job has closed")
+    if j.get("invite") and j["invite"] != me["_id"]:
         raise HTTPException(status_code=404, detail="This job has closed")
     if j["by"] == me["_id"]:
         raise HTTPException(status_code=400, detail="That's your own job")
@@ -569,12 +612,14 @@ async def report(db, me_id: str, jid: str, reason: str) -> dict:
 
 
 async def person(db, uid: str) -> dict:
-    u = await db.users.find_one({"_id": _oid(uid), "is_active": {"$ne": False}}, {"hire_stats": 1})
+    u = await db.users.find_one({"_id": _oid(uid), "is_active": {"$ne": False}}, {"hire_stats": 1, "hire_ready": 1})
     if not u:
         raise HTTPException(status_code=404, detail="Not found")
     s = _stats(u)
     return {"hired": s["done"], "up": s["up"], "down": s["down"], "posted_done": s["posted_done"],
-            "brand_up": s["brand_up"], "brand_down": s["brand_down"]}
+            "brand_up": s["brand_up"], "brand_down": s["brand_down"],
+            # hire_front: shows the Hire button on their profile
+            "hire_ready": is_hire_ready(u)}
 
 
 async def _push_one(db, uid: ObjectId, title: str, body: str, data: dict):
@@ -617,6 +662,8 @@ async def admin_decide(db, jid: str, action: str) -> dict:
     if action == "approve":
         await db.hire_jobs.update_one({"_id": j["_id"]}, {"$set": {"approved": True, "hidden": False,
                                                                     **({"state": "open"} if j.get("state") == "review" else {})}})
+        if j.get("invite") and j.get("state") == "review":
+            await _ask_invited(db, j)          # the creator hears about it once it's live
     else:
         await db.hire_jobs.update_one({"_id": j["_id"]}, {"$set": {"removed": True, "state": "closed"}})
     return {"ok": True}

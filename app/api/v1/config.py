@@ -159,7 +159,10 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 "soft_shade",
                 # Dec 2026, app 2.3.82: "Edit cover" lets people pick any moment of their video as the
                 # cover, with an optional title drawn on it (app only; the cover uploads as before)
-                "cover_frame")
+                "cover_frame",
+                # Dec 2026, app 2.3.82: "Hire a creator" named and placed where businesses look (first on
+                # Discover, + button, business profile) and a Hire button on Hire-ready creators' profiles
+                "hire_front")
 
 
 @router.get("/features")

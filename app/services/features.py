@@ -21,7 +21,9 @@ NEEDS = {"boost": "points", "earnings": "points", "tv_play": "tv_series",
          # Warnings and the in-app staff tools sit on safe moderation.
          "warnings": "safe_ban", "mod_tools": "safe_ban",
          # The Status link rides on Post to Status (app 2.3.75).
-         "status_link": "status_share"}
+         "status_link": "status_share",
+         # "Hire a creator" up front only makes sense with Hire a creator on.
+         "hire_front": "hire"}
 
 _lock = asyncio.Lock()
 
