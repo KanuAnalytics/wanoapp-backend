@@ -79,6 +79,9 @@ api_router.include_router(music_router, prefix="/music", tags=["music"])
 api_router.include_router(categories_router, prefix="/categories", tags=["categories"])
 api_router.include_router(config_router, prefix="/config", tags=["config"])
 api_router.include_router(recombee_router, prefix="/recombee", tags=["recombee"])
+# Before notifications_router so /notifications/system is never read as a notification id.
+from app.api.v1.suggest_inbox import router as suggest_inbox_router  # noqa: E402
+api_router.include_router(suggest_inbox_router, tags=["search", "notifications"])
 api_router.include_router(notifications_router, prefix="/notifications", tags=["notifications"])
 from app.api.v1.perf import router as perf_router  # noqa: E402
 api_router.include_router(perf_router, prefix="/perf", tags=["speed"])

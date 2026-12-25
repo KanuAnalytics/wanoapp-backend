@@ -141,7 +141,13 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 # owner posts as cards, "here now" in groups, link previews, one strong Follow button)
                 "chat_look",
                 # Dec 2026: Wano TV owners get last month's numbers by email on the 1st of each month
-                "tv_monthly_reports")
+                "tv_monthly_reports",
+                # Dec 2026, app 2.3.82: the search screen shows trending tags, live challenges,
+                # creators to follow and recent searches before anyone types
+                "search_suggest",
+                # Dec 2026, app 2.3.82: a pinned "Wano" row in Notifications with account notices,
+                # upload problems, appeal answers and Wano announcements
+                "system_inbox")
 
 
 @router.get("/features")
