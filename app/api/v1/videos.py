@@ -1050,12 +1050,14 @@ async def update_video(
     # earlier versions (app/services/post_edit.py). Off: as before.
     from app.services import creator_push as _cp, post_edit
     edit_ops: dict = {}
+    edit_guard = None
     if await _cp.on(db, post_edit.SWITCH) and any(k in update_data for k in ("title", "description", "photo_lines", "hashtags")):
         update_data.pop("hashtags", None)              # worked out from the words, never sent
         extra = await post_edit.apply(db, video, title=update_data.get("title"),
                                       description=update_data.get("description"),
                                       lines=update_data.get("photo_lines"))
         edit_ops = {k: extra.pop(k) for k in ("$inc", "$push") if k in extra}
+        edit_guard = extra.pop("$guard", None)
         update_data.update(extra)
     # Posts: writing: an edit is checked like a new post (length, new accounts,
     # politics), and the photo lines live under writing.lines.
@@ -1079,10 +1081,12 @@ async def update_video(
         if uid:
             update_data["stream_uid"] = uid
 
-    await db.videos.update_one(
-        {"_id": video_oid},
+    res = await db.videos.update_one(
+        {"_id": video_oid, **(edit_guard or {})},
         {"$set": update_data, **edit_ops}
     )
+    if edit_guard and res.matched_count == 0:
+        raise HTTPException(status_code=409, detail="That edit was already used. Pull down to refresh.")
 
     new_privacy = update_data.get("privacy")
     if new_privacy is not None:

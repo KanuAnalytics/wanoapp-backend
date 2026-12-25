@@ -33,8 +33,11 @@ EDITS = 3
 DAYS = 7
 HISTORY = 10
 TAGS_MAX = 30
-_TAG = re.compile(r"#([\w]{1,40})", re.UNICODE)
-_PHONE = re.compile(r"(?:\+?\d[\s().-]?){9,}")
+_TAG = re.compile(r"#(\w+)", re.UNICODE)      # same as posting (video_posts.py)
+# A phone number: "+" then 10-13 digits, or "0" then 9-10 more (0772 123 456), with
+# single spaces or dashes between groups. Dates ("2026-12-25"), prices and counts
+# don't start that way, so they aren't caught.
+_PHONE = re.compile(r"(?<![\w+])(?:\+(?:\d[ -]?){9,12}\d|0(?:\d[ -]?){8,9}\d)(?!\d)")
 
 
 def _now() -> datetime:
@@ -117,7 +120,7 @@ async def apply(db, video: dict, *, title: Optional[str], description: Optional[
                 not comment_guard.has_blocked_word(before, comment_guard.BLOCKED_WORDS):
             raise HTTPException(status_code=400, detail="That edit has words Wano doesn't allow in posts.")
     old_tags = {t.casefold() for t in (video.get("hashtags") or []) if isinstance(t, str)}
-    tags = tags_of(new_title, new_desc)
+    tags = tags_of(new_desc)                          # same as posting: hashtags come from the words
     added = {t.casefold() for t in tags} - old_tags
     if added and not st["scheduled"]:
         live = [str(c.get("hashtag") or "").lstrip("#").casefold() async for c in db.challenges.find(
@@ -131,6 +134,8 @@ async def apply(db, video: dict, *, title: Optional[str], description: Optional[
     if st["scheduled"]:
         return out                                     # not live yet: free, no label
     free = st["free_until"] is not None
+    # Counted edits are only taken while one is left (two Saves at once can't make it 4).
+    out["$guard"] = {"free_edits": {"$not": {"$gte": FREE_MAX}}} if free else {"edit_count": {"$not": {"$gte": EDITS}}}
     if not free:
         out["edited_at"] = now                         # quick fixes in the first minutes carry no label
     out.update({"$inc": {"free_edits" if free else "edit_count": 1},

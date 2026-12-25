@@ -122,3 +122,27 @@ async def test_e7_off_is_as_before(client, db):
     for i in range(5):
         assert (await client.put(U(v), json={"title": f"t{i}"}, headers=h)).status_code == 200
     assert (await client.get(f"{U(v)}/edit-state", headers=h)).status_code == 404
+
+
+async def test_e8_two_saves_at_once_cant_make_four(client, db, monkeypatch):
+    """Both Saves read "1 left"; only one may land."""
+    await _on(db)
+    uid, h = await make_user(db)
+    v = await _post(db, uid, edit_count=3)
+    from app.services import post_edit
+    real = post_edit.state
+    monkeypatch.setattr(post_edit, "state", lambda video, now=None: {**real(video, now), "can_edit": True, "why": None})
+    r = await client.put(U(v), json={"title": "sneaky"}, headers=h)
+    assert r.status_code == 409
+    d = await db.videos.find_one({"_id": ObjectId(v)})
+    assert d["title"] == "Kampla nights" and d["edit_count"] == 3
+
+
+async def test_e9_dates_and_prices_arent_phone_numbers(client, db):
+    await _on(db)
+    uid, h = await make_user(db)
+    v = await _post(db, uid)
+    r = await client.put(U(v), json={"description": "Show on 2026-12-31, 50000 UGX, 1,000,000 views #kampala"}, headers=h)
+    assert r.status_code == 200, r.text
+    r = await client.put(U(v), json={"description": "WhatsApp 0772 123 456"}, headers=h)
+    assert r.status_code == 400
