@@ -69,6 +69,8 @@ class FeedVideo(BaseModel):
     reply_to: Optional[dict] = None
     # The creator (or an admin) says this post was made with AI (ai_label switch).
     ai_generated: bool = False
+    # post_edit: the caption was changed after posting
+    edited: bool = False
     # Show me (2.3.75): this post answers a request. {"text", "asked_from",
     # "asked_by", "waiting"}; the app shows "Requested from London · 23 waiting".
     show_me: Optional[dict] = None
@@ -155,13 +157,14 @@ async def _with_replies(videos: List["FeedVideo"]) -> List["FeedVideo"]:
             return videos
         db = get_database()
         docs = await db.videos.find({"_id": {"$in": ids}},
-                                    {"remix_count": 1, "reply_to": 1, "ai_generated": 1, "show_me": 1}).to_list(len(ids))
+                                    {"remix_count": 1, "reply_to": 1, "ai_generated": 1, "show_me": 1, "edited_at": 1}).to_list(len(ids))
         by_id = {str(d["_id"]): d for d in docs}
         links = await replies.feed_links(db, docs)
         from app.services import features
         current = await features.current(db)
         ai_on = current.get("ai_label") is True
         show_me_on = current.get("show_me") is True
+        edit_on = await features.is_on(db, "post_edit")
         for v in videos:
             d = by_id.get(v.id)
             if not d:
@@ -169,6 +172,7 @@ async def _with_replies(videos: List["FeedVideo"]) -> List["FeedVideo"]:
             v.replies_count = replies.count_of(d)
             v.reply_to = links.get(d["_id"])
             v.ai_generated = ai_on and d.get("ai_generated") is True
+            v.edited = edit_on and bool(d.get("edited_at"))
             sm = d.get("show_me")
             if isinstance(sm, dict) and isinstance(sm.get("text"), str) and show_me_on:
                 v.show_me = {"text": sm["text"][:200], "asked_from": sm.get("asked_from") if isinstance(sm.get("asked_from"), str) else None,

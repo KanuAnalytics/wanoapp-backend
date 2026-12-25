@@ -1046,6 +1046,17 @@ async def update_video(
     update_data = {
         k: v for k, v in video_update.dict(exclude_unset=True).items()
     }
+    # "post_edit" (Dec 2026): caption edits have limits, an "Edited" label and kept
+    # earlier versions (app/services/post_edit.py). Off: as before.
+    from app.services import creator_push as _cp, post_edit
+    edit_ops: dict = {}
+    if await _cp.on(db, post_edit.SWITCH) and any(k in update_data for k in ("title", "description", "photo_lines", "hashtags")):
+        update_data.pop("hashtags", None)              # worked out from the words, never sent
+        extra = await post_edit.apply(db, video, title=update_data.get("title"),
+                                      description=update_data.get("description"),
+                                      lines=update_data.get("photo_lines"))
+        edit_ops = {k: extra.pop(k) for k in ("$inc", "$push") if k in extra}
+        update_data.update(extra)
     # Posts: writing: an edit is checked like a new post (length, new accounts,
     # politics), and the photo lines live under writing.lines.
     from app.services import post_writing
@@ -1070,7 +1081,7 @@ async def update_video(
 
     await db.videos.update_one(
         {"_id": video_oid},
-        {"$set": update_data}
+        {"$set": update_data, **edit_ops}
     )
 
     new_privacy = update_data.get("privacy")
@@ -1405,6 +1416,22 @@ async def unbookmark_video(
 class AiLabelIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     on: StrictBool
+
+
+@router.get("/{video_id}/edit-state")
+async def edit_state(video_id: str, current_user: str = Depends(get_current_active_user)):
+    """post_edit: what the owner may change now (edits left, until when, why not)."""
+    from app.services import creator_push as _cp, post_edit
+    db = get_database()
+    await _cp.require(db, post_edit.SWITCH)
+    video = await db.videos.find_one({"_id": _video_oid(video_id)})
+    if not video or str(video.get("creator_id")) != current_user:
+        raise HTTPException(status_code=404, detail="Video not found")
+    out = post_edit.state(video)
+    out.update({"title": video.get("title") or "", "description": video.get("description") or "",
+                "lines": ((video.get("writing") or {}).get("lines")) or [],
+                "media_type": video.get("media_type") or "video"})
+    return out
 
 
 @router.put("/{video_id}/ai-label")

@@ -150,7 +150,13 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 "system_inbox",
                 # Dec 2026, app 2.3.82: a picked song starts as "Song only" in the editor, with
                 # one-tap "Song + your voice" (app only; the server already mixes what it's sent)
-                "sound_mix")
+                "sound_mix",
+                # Dec 2026, app 2.3.82: fix a post's caption after posting (15 free minutes, then 3 edits
+                # within 7 days), "Edited" label, earlier versions kept for staff
+                "post_edit",
+                # Dec 2026, app 2.3.82: the backing behind a post's name and words fades in and is lighter,
+                # so captions burned into videos aren't hidden under a dark box (app only)
+                "soft_shade")
 
 
 @router.get("/features")
