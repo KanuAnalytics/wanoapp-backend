@@ -147,7 +147,10 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 "search_suggest",
                 # Dec 2026, app 2.3.82: a pinned "Wano" row in Notifications with account notices,
                 # upload problems, appeal answers and Wano announcements
-                "system_inbox")
+                "system_inbox",
+                # Dec 2026, app 2.3.82: a picked song starts as "Song only" in the editor, with
+                # one-tap "Song + your voice" (app only; the server already mixes what it's sent)
+                "sound_mix")
 
 
 @router.get("/features")
