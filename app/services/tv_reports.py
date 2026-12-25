@@ -43,7 +43,7 @@ SWITCH = "tv_monthly_reports"
 SEND_HOUR_UTC = 6
 MAX_ATTEMPTS = 5
 COUNTRY_MIN = 20
-REPLY_TO = "tv@wanoafrica.com"
+REPLY_TO = "mailer@wanoafrica.com"
 _YM = re.compile(r"^(\d{4})-(\d{2})$")
 
 
