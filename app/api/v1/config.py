@@ -162,7 +162,13 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 "cover_frame",
                 # Dec 2026, app 2.3.82: "Hire a creator" named and placed where businesses look (first on
                 # Discover, + button, business profile) and a Hire button on Hire-ready creators' profiles
-                "hire_front")
+                "hire_front",
+                # Dec 2026, app 2.3.82: challenges that look alive - a video playing, how many joined
+                # with faces, views on entries, swipe through all entries, a sticky Join button
+                "challenge_live",
+                # Dec 2026: For You learns from the viewer's own last 3 days - creators they finish move up,
+                # creators they swipe away twice (never finishing) move to the back (server only)
+                "fy_taste")
 
 
 @router.get("/features")

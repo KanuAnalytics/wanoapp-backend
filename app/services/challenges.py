@@ -169,3 +169,84 @@ async def finish(db) -> int:
         await db.challenges.update_one({"_id": ch["_id"]}, {"$set": {"finished": True}})
         done += 1
     return done
+
+
+# ------------------------------------------------------------------ challenge_live (app 2.3.82)
+LIVE_SWITCH = "challenge_live"
+FACES = 5
+INFO_SECONDS = 300
+_info_cache: dict = {}
+
+
+def clear_info_cache():
+    _info_cache.clear()
+
+
+async def _rows(db, ch: dict) -> List[dict]:
+    from app.services import challenge_fair
+    rows = await challenge_fair.board(db, ch) if challenge_fair.fair(ch) else await ranking(db, ch)
+    return without_example(ch, rows)
+
+
+def _stream_of(v: dict):
+    for k in ("remoteUrl_CF", "remoteUrl"):
+        u = v.get(k)
+        if isinstance(u, str) and u.startswith("https://") and len(u) <= 1024:
+            return u
+    return None
+
+
+async def live_info(db, ch: dict) -> dict:
+    """What makes a challenge look alive: how many joined, a few faces, and one
+    video to play. Faces are only people who may be shown publicly (16+ with a
+    known birthday), never under-16s, whoever is looking. Cached a few minutes."""
+    import time as _t
+    from app.services import guest_safe
+    key = str(ch["_id"])
+    hit = _info_cache.get(key)
+    if hit and _t.monotonic() - hit[0] < INFO_SECONDS:
+        return hit[1]
+    rows = await _rows(db, ch) if state(ch, _utcnow()) != "upcoming" else []
+    ids = [ObjectId(r["user"]["id"]) for r in rows[:40] if ObjectId.is_valid(r["user"].get("id", ""))]
+    people = {u["_id"]: u async for u in db.users.find(
+        {"_id": {"$in": ids}}, {"date_of_birth": 1, "is_active": 1, "is_banned": 1, "deleted_at": 1, "profile_picture": 1,
+                                "username": 1})}
+    faces = []
+    for i in ids:
+        u = people.get(i)
+        pic = (u or {}).get("profile_picture")
+        if u and guest_safe.public_ok(u) and isinstance(pic, str) and pic.startswith("https://"):
+            faces.append({"username": u.get("username"), "picture": pic})
+        if len(faces) >= FACES:
+            break
+    # The video to play: the example Wano picked, else the top entry.
+    preview = None
+    look = ch.get("look") or {}
+    cand = [look.get("example_video")] + [r["video_id"] for r in rows[:3]]
+    for vid in cand:
+        if not (isinstance(vid, str) and ObjectId.is_valid(vid)):
+            continue
+        v = await db.videos.find_one({"_id": ObjectId(vid), **_showable(), "moderation.state": {"$nin": ["held", "removed"]},
+                                      "media_type": {"$ne": "photo"}},
+                                     {"remoteUrl_CF": 1, "remoteUrl": 1, "urls": 1, "creator_id": 1})
+        if not v:
+            continue
+        owner = await db.users.find_one({"_id": v.get("creator_id")}, {"date_of_birth": 1, "is_active": 1, "is_banned": 1,
+                                                                        "deleted_at": 1})
+        if not guest_safe.public_ok(owner):
+            continue
+        stream = _stream_of(v)
+        if stream:
+            from app.services import thumbnails
+            preview = {"video_id": vid, "stream": stream, "thumbnail": thumbnails.best_thumbnail(v)}
+            break
+    out = {"joined": len(rows), "faces": faces, "preview": preview}
+    _info_cache[key] = (_t.monotonic(), out)
+    return out
+
+
+async def views_of(db, video_ids: List[str]) -> dict:
+    oids = [ObjectId(v) for v in video_ids if isinstance(v, str) and ObjectId.is_valid(v)]
+    if not oids:
+        return {}
+    return {str(r["_id"]): int(_num(r.get("views"))) async for r in db.video_reach.find({"_id": {"$in": oids}}, {"views": 1})}

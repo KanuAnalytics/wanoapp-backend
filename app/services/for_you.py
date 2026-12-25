@@ -62,6 +62,19 @@ OVERFETCH = 5
 FAST_OVERFETCH = 3
 
 SHARES = {"fresh": 0.15, "trending": 0.10, "following": 0.05, "local": 0.10}
+
+# "fy_taste" switch (Dec 2026): learn from how this viewer actually watched in the
+# last TASTE_HOURS, per creator. Watched to the end (or more) = a "love"; swiped
+# away in the first moments = a "skip". Creators they keep finishing move up their
+# queues; creators they skipped twice or more without ever finishing move to the
+# back (never removed, so the feed can't run dry). Only the viewer's own watching
+# counts, so nobody can push or bury a creator for anyone else.
+TASTE_SWITCH = "fy_taste"
+TASTE_HOURS = 72
+TASTE_SCAN = 400
+LOVE_AT = 0.9
+SKIP_BELOW = 0.15
+TIRED_SKIPS = 2
 LOCAL_DAYS = 7
 LOCAL_CREATORS = 3000
 
@@ -272,6 +285,7 @@ _popular_cache: dict = {}
 def clear_cache():
     _popular_cache.clear()
     _switches.clear()
+    _taste_cache.clear()
 
 
 _switches: Dict[str, tuple] = {}
@@ -327,6 +341,65 @@ async def _popular_backup(db, excluded_oids, own) -> List[dict]:
 
 # ------------------------------------------------------------------ assembly
 
+TASTE_CACHE_SECONDS = 60
+TASTE_CACHE_MAX = 20000
+_taste_cache: Dict[str, tuple] = {}
+
+
+async def taste(db, viewer: str) -> Dict[str, int]:
+    """{creator_id: +1 liked / -1 tired} from this viewer's recent For You watching.
+    Kept a minute per viewer, so paging quickly doesn't re-read their history each time."""
+    if viewer == LEGACY_ANON_USER:
+        return {}
+    import time as _t
+    hit = _taste_cache.get(viewer)
+    if hit and _t.monotonic() - hit[0] < TASTE_CACHE_SECONDS:
+        return hit[1]
+    out = await _taste(db, viewer)
+    if len(_taste_cache) >= TASTE_CACHE_MAX:
+        _taste_cache.clear()
+    _taste_cache[viewer] = (_t.monotonic(), out)
+    return out
+
+
+async def _taste(db, viewer: str) -> Dict[str, int]:
+    since = _now() - timedelta(hours=TASTE_HOURS)
+    rows = await db.feed_impressions.find(
+        {"viewer": viewer, "at": {"$gte": since}, "portion": {"$exists": True}},
+        {"video_id": 1, "portion": 1}).sort("at", -1).limit(TASTE_SCAN).to_list(TASTE_SCAN)
+    if not rows:
+        return {}
+    creators = {d["_id"]: d.get("creator_id") async for d in db.videos.find(
+        {"_id": {"$in": list({r["video_id"] for r in rows})}}, {"creator_id": 1})}
+    loves: Dict[str, int] = {}
+    skips: Dict[str, int] = {}
+    for r in rows:
+        c = creators.get(r["video_id"])
+        p = r.get("portion")
+        if c is None or not isinstance(p, (int, float)):
+            continue
+        c = str(c)
+        if p >= LOVE_AT:
+            loves[c] = loves.get(c, 0) + 1
+        elif p < SKIP_BELOW:
+            skips[c] = skips.get(c, 0) + 1
+    out = {c: 1 for c in loves}
+    for c, n in skips.items():
+        if n >= TIRED_SKIPS and c not in loves:
+            out[c] = -1
+    return out
+
+
+def apply_taste(queues: Dict[str, List[dict]], tastes: Dict[str, int]) -> None:
+    """Liked creators first, tired ones last, everything else keeps its order."""
+    if not tastes:
+        return
+    for k, q in queues.items():
+        if k == "following":
+            continue       # people they chose to follow aren't buried by a couple of skips
+        q.sort(key=lambda d: -tastes.get(str(d.get("creator_id")), 0))   # stable sort keeps the rest in order
+
+
 class Page:
     def __init__(self):
         self.items: List[dict] = []      # {"id", "creator_id", "source"}
@@ -334,6 +407,7 @@ class Page:
         self.variant: str = "control"
         self.mix: bool = False              # "feed_mix" switch
         self.timing: Dict[str, float] = {}   # ms per step, for the Server-Timing header
+        self.taste: Dict[str, int] = {}      # "fy_taste": creator -> +1 / -1
 
 
 def _pick(queue: List[dict], used: set, counts: Dict[str, int], prev: Optional[str], strict: bool):
@@ -406,9 +480,21 @@ async def build_page(db, *, viewer: str, current_user: Optional[str], scenario: 
         finally:
             page.timing[name] = (_time.perf_counter() - t) * 1000
 
-    watched, never, shown, (ids, page.recomm_id) = await asyncio.gather(
+    async def _taste() -> Dict[str, int]:
+        # Not the 30-second shared switch cache: testers mode decides per viewer.
+        from app.services import features as _f
+        if not await _f.is_on(db, TASTE_SWITCH):
+            return {}
+        try:
+            return await taste(db, viewer)
+        except Exception:
+            logger.warning("For You taste failed", exc_info=True)
+            return {}
+
+    watched, never, shown, (ids, page.recomm_id), page.taste = await asyncio.gather(
         _timed("watched", _watched()), _never(), _timed("shown", _shown()),
-        _timed("recombee", _personal(viewer, scenario, want, next_recomm_id, user.get("tags") or [])))
+        _timed("recombee", _personal(viewer, scenario, want, next_recomm_id, user.get("tags") or [])),
+        _timed("taste", _taste()))
     t_assemble = _time.perf_counter()
     featured_id = str(featured["_id"]) if featured else None
     if featured_id:
@@ -463,6 +549,9 @@ async def _assemble(db, page, ids, excluded: set, own, user: dict, following: li
         if k in queues:
             queues[k] = [d for d in queues[k] if str(d["_id"]) not in claimed]
             claimed.update(str(d["_id"]) for d in queues[k])
+
+    # "fy_taste": how they watched lately (before feed_tune, so an explicit choice wins).
+    apply_taste(queues, page.taste)
 
     # "feed_tune": what the viewer asked for more and less of.
     if user.get("feed_tune"):

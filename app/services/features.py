@@ -23,7 +23,9 @@ NEEDS = {"boost": "points", "earnings": "points", "tv_play": "tv_series",
          # The Status link rides on Post to Status (app 2.3.75).
          "status_link": "status_share",
          # "Hire a creator" up front only makes sense with Hire a creator on.
-         "hire_front": "hire"}
+         "hire_front": "hire",
+         # The livelier challenge pages sit on challenges and their visual version.
+         "challenge_live": "challenge_plus"}
 
 _lock = asyncio.Lock()
 

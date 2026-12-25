@@ -74,6 +74,12 @@ async def list_challenges(current_user: Optional[str] = Depends(get_optional_act
     else:
         out = [svc.public(d, now) for d in docs]
     out.sort(key=lambda c: (order[c["state"]], c["ends_at"]))
+    # challenge_live (app 2.3.82): joined count, faces and a video for the live and recent ones.
+    from app.services import creator_push as _cp
+    if await _cp.on(db, svc.LIVE_SWITCH):
+        by_id = {str(d["_id"]): d for d in docs}
+        for c in [c for c in out if c["state"] != "upcoming"][:6]:
+            c.update(await svc.live_info(db, by_id[c["id"]]))
     return out
 
 
@@ -87,13 +93,31 @@ async def leaderboard(challenge_id: str, limit: int = Query(50, ge=1, le=100),
     ch = await db.challenges.find_one({"_id": ObjectId(challenge_id)})
     if not ch:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Challenge not found")
-    from app.services import challenge_fair
+    from app.services import challenge_fair, creator_push as _cp
+    # Same rule as the list: a sponsored challenge only exists for its countries
+    # (and an adults-only one for known adults), even when opened by its link.
+    sponsored = await _cp.on(db, svc.SPONSOR_SWITCH)
+    if sponsored and isinstance(ch.get("sponsor"), dict):
+        viewer = await db.users.find_one({"_id": ObjectId(current_user)},
+                                         {"localization": 1, "date_of_birth": 1}) if current_user else None
+        if not svc.sponsor_visible(ch, viewer):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Challenge not found")
+    head = svc.public(ch, svc._utcnow())
+    if sponsored:
+        head = svc.with_sponsor(head, ch)        # the detail page shows the sponsor too, not only the list
+    live = await _cp.on(db, svc.LIVE_SWITCH)
+    if live:
+        head.update(await svc.live_info(db, ch))
     if challenge_fair.fair(ch):
         rows = svc.without_example(ch, await challenge_fair.board(db, ch))
-        return {"challenge": svc.public(ch, svc._utcnow()), "entries": rows[:limit],
-                "mine": await challenge_fair.mine(db, ch, rows, current_user)}
-    rows = svc.without_example(ch, await svc.ranking(db, ch))
-    return {"challenge": svc.public(ch, svc._utcnow()), "entries": rows[:limit]}
+        out = {"challenge": head, "entries": rows[:limit], "mine": await challenge_fair.mine(db, ch, rows, current_user)}
+    else:
+        rows = svc.without_example(ch, await svc.ranking(db, ch))
+        out = {"challenge": head, "entries": rows[:limit]}
+    if live:
+        views = await svc.views_of(db, [e["video_id"] for e in out["entries"]])
+        out["entries"] = [{**e, "views": views.get(e["video_id"], 0)} for e in out["entries"]]
+    return out
 
 
 class LookIn(BaseModel):

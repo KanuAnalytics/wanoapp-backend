@@ -200,6 +200,8 @@ async def get_feed(
     include_own: bool = False,
     group_id: Optional[str] = Query(None, max_length=40),
     group_start: Optional[str] = Query(None, max_length=40),
+    challenge_id: Optional[str] = Query(None, max_length=40),
+    challenge_start: Optional[str] = Query(None, max_length=40),
     country: Optional[str] = Query(None, max_length=2),
 ):
     """Get personalized video feed, videos from a specific user, or saved videos.
@@ -257,6 +259,10 @@ async def get_feed(
     # Single unified pipeline that handles all scenarios
     if group_id is not None:
         docs, has_more = await _group_videos(db, current_user, group_id, group_start or video_id, skip, limit)
+        saved = False
+    elif challenge_id is not None:
+        # challenge_live (2.3.82): swipe through a challenge's entries, best first.
+        docs, has_more = await _challenge_videos(db, current_user, challenge_id, challenge_start or video_id, skip, limit)
         saved = False
     elif saved:
         if not current_user:
@@ -656,6 +662,59 @@ async def get_feed(
         response.headers["X-Next-Cursor"] = next_cursor
 
     return await _with_replies(videos)
+
+
+async def _challenge_videos(db, current_user, challenge_id, video_id, skip: int, limit: int):
+    """challenge_live: a challenge's entries in board order (the tapped one is put
+    first by video_id). Same visibility as the challenge itself."""
+    from app.services import challenges as csvc, creator_push as _cp
+    if not ObjectId.is_valid(challenge_id) or not await _cp.on(db, csvc.LIVE_SWITCH):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Challenge not found")
+    ch = await db.challenges.find_one({"_id": ObjectId(challenge_id)})
+    if not ch:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Challenge not found")
+    if await _cp.on(db, csvc.SPONSOR_SWITCH) and isinstance(ch.get("sponsor"), dict):
+        viewer = await db.users.find_one({"_id": ObjectId(current_user)},
+                                         {"localization": 1, "date_of_birth": 1}) if current_user else None
+        if not csvc.sponsor_visible(ch, viewer):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Challenge not found")
+    tapped = ObjectId(video_id) if video_id and ObjectId.is_valid(video_id) else None
+    ids = [ObjectId(r["video_id"]) for r in await csvc._rows(db, ch) if ObjectId.is_valid(r.get("video_id", ""))]
+    ids = [i for i in ids if i != tapped]
+    page = ids[skip:skip + limit]
+    has_more = len(ids) > skip + limit
+    if not page:
+        return [], has_more
+    project = {
+        "_id": {"$toString": "$_id"}, "creator_id": {"$toString": "$creator_id"}, "title": 1, "description": 1,
+        "remoteUrl": 1, "remoteUrl_CF": 1, "views_count": 1, "likes_count": 1, "comments_count": 1, "created_at": 1,
+        "thumbnail": "$urls.thumbnail", "media_type": {"$ifNull": ["$media_type", "video"]},
+        "images": {"$ifNull": ["$images", []]}, "sound": 1, "writing": 1, "brought_in": 1, "first_posted": 1, "is_active": 1,
+        "supports_landscape": 1,
+        "user": {"username": "$creator.username", "display_name": "$creator.display_name",
+                 "profile_picture": "$creator.profile_picture", "is_active": "$creator.is_active",
+                 "tier": "$creator.tier", "date_of_birth": "$creator.date_of_birth"},
+    }
+    pipeline = [
+        {"$match": {"_id": {"$in": page}, "is_active": True, "privacy": "public",
+                    "moderation.state": {"$nin": ["held", "removed"]},
+                    "$or": [{"isReadyToStream": True}, {"isReadyToStream": {"$exists": False}}]}},
+        {"$lookup": {"from": "users", "localField": "creator_id", "foreignField": "_id", "as": "creator"}},
+        {"$unwind": {"path": "$creator", "preserveNullAndEmptyArrays": True}},
+        {"$project": project},
+    ]
+    found = {d["_id"]: d async for d in db.videos.aggregate(pipeline)}
+    from app.services import guest_safe
+    docs = []
+    for i in page:
+        d = found.get(str(i))
+        if not d or (d.get("user") or {}).get("is_active") is False:
+            continue
+        if not current_user and not guest_safe.public_ok({"date_of_birth": (d.get("user") or {}).get("date_of_birth")}):
+            continue                                  # signed out: 16+ creators only, as everywhere else
+        (d.get("user") or {}).pop("date_of_birth", None)
+        docs.append(d)
+    return docs, has_more
 
 
 async def _group_videos(db, current_user, group_id, video_id, skip: int, limit: int):
