@@ -156,7 +156,10 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 "post_edit",
                 # Dec 2026, app 2.3.82: the backing behind a post's name and words fades in and is lighter,
                 # so captions burned into videos aren't hidden under a dark box (app only)
-                "soft_shade")
+                "soft_shade",
+                # Dec 2026, app 2.3.82: "Edit cover" lets people pick any moment of their video as the
+                # cover, with an optional title drawn on it (app only; the cover uploads as before)
+                "cover_frame")
 
 
 @router.get("/features")
