@@ -2078,8 +2078,29 @@ const RENDER = {
 
   async switches(main) {
     const f = await api("GET", "/admin/features");
+    let tst = await api("GET", "/admin/features/testers");
     const list = el("div", { class: "card" });
-    const draw = (state) => list.replaceChildren(...Object.keys(FEATURES).map((k) => {
+    // Testers mode (Dec 2026): a switch can be on for the testers below only.
+    const names = el("input", { type: "text", maxlength: 600, placeholder: "eilmer, nasir (usernames)", style: "flex: 1;" });
+    names.value = (tst.people || []).map((p) => p.username).filter(Boolean).join(", ");
+    const testersCard = el("div", { class: "card" },
+      el("h3", { text: "Testers" }),
+      el("div", { class: "small muted", text: "Tick \"Testers only\" on a switch to turn it on just for these accounts (up to 20). Everyone else, and the server's background jobs, see it off. Testers may need to close and reopen the app." }),
+      el("div", { class: "row", style: "gap: 8px; margin-top: 8px;" }, names, el("button", { class: "btn small", text: "Save testers", onclick: async (e) => {
+        const r = await act(e.target, () => api("PUT", "/admin/features/testers", { usernames: names.value.split(/[\s,]+/).map((t) => t.replace(/^@/, "").trim()).filter(Boolean) }), "Testers saved");
+        if (r) { tst = r; names.value = r.people.map((p) => p.username).filter(Boolean).join(", "); draw(cur); }
+      } })));
+    let cur = f;
+    const draw = (state) => { cur = state; list.replaceChildren(...Object.keys(FEATURES).map((k) => {
+      const only = el("input", { type: "checkbox", "aria-label": `${FEATURES[k][0]}: testers only` });
+      only.checked = !!(tst.testers_only || {})[k];
+      only.addEventListener("change", async () => {
+        if (only.checked && !(tst.testers || []).length) { toast("Add testers first", true); only.checked = false; return; }
+        const r = await act(null, () => api("PUT", "/admin/features/testers-only", { key: k, testers_only: only.checked }),
+          only.checked ? `${FEATURES[k][0]}: on for testers` : `${FEATURES[k][0]}: not for testers`);
+        if (r) { tst = r; draw(cur); } else only.checked = !only.checked;
+      });
+      const label = state[k] ? "On for everyone" : (tst.testers_only || {})[k] ? "On for testers only" : "Off";
       const t = el("button", { class: "toggle" + (state[k] ? " on" : ""), "aria-label": FEATURES[k][0], "aria-pressed": state[k] ? "true" : "false", "data-key": k });
       t.addEventListener("click", async () => {
         const on = !state[k];
@@ -2093,8 +2114,9 @@ const RENDER = {
         if (r) draw(r);
       });
       return el("div", { class: "switch-row" }, el("div", { class: "txt" }, el("div", { class: "name", text: FEATURES[k][0] }),
-        el("div", { class: "small muted", text: FEATURES[k][1] })), t);
-    }));
+        el("div", { class: "small muted", text: FEATURES[k][1] }),
+        el("label", { class: "row small", style: "gap: 6px; margin-top: 4px;" }, only, el("span", { text: "Testers only" }), el("span", { class: "muted", text: " · " + label }))), t);
+    })); };
     draw(f);
     const kill = el("button", { class: "btn ghost-danger", text: "Turn everything off", onclick: async (e) => {
       if (!(await confirmBox("Turn every feature off?", "Use this if something goes wrong. The app goes back to how it was before; nothing is deleted.", "Turn all off", true))) return;
@@ -2102,7 +2124,7 @@ const RENDER = {
       if (r) draw(r);
     }});
     main.replaceChildren(...head("Feature switches", "New features stay hidden until you switch them on here. Changes reach people the next time they open the app."),
-      list, el("div", { class: "row space" }, el("span", { class: "small muted", text: "Emergency" }), kill));
+      testersCard, list, el("div", { class: "row space" }, el("span", { class: "small muted", text: "Emergency" }), kill));
   },
 
   async updates(main) {

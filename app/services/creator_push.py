@@ -41,8 +41,9 @@ VIDEO_IN_LINK = re.compile(r"(?:videoId=|/v/|/embed/)([0-9a-fA-F]{24})")
 
 
 async def on(db, key: str) -> bool:
+    """On for everyone, or on for the testers only and the current request is a tester's."""
     from app.services import features
-    return (await features.current(db)).get(key) is True
+    return await features.is_on(db, key)
 
 
 async def require(db, key: str):

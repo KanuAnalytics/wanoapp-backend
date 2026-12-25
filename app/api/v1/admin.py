@@ -85,6 +85,45 @@ async def put_feature(body: FeatureIn, admin: str = Depends(require_admin)):
     return out
 
 
+class TestersOnlyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: Literal[APP_FEATURES]  # type: ignore[valid-type]
+    testers_only: StrictBool
+
+
+class TestersIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    usernames: list[str] = Field(default_factory=list, max_length=20)
+
+
+@router.get("/features/testers")
+async def get_testers(admin: str = Depends(require_admin)):
+    """Testers mode: who the testers are and which switches are on for them only."""
+    return await features.testers_with_names(get_database())
+
+
+@router.put("/features/testers")
+async def put_testers(body: TestersIn, admin: str = Depends(require_admin)):
+    db = get_database()
+    try:
+        out = await features.set_testers(db, body.usernames)
+    except features.FeatureError as e:
+        raise HTTPException(e.status, e.detail)
+    await admin_log.record(db, admin, "feature_testers", {"usernames": [p["username"] for p in out["people"]]})
+    return out
+
+
+@router.put("/features/testers-only")
+async def put_testers_only(body: TestersOnlyIn, admin: str = Depends(require_admin)):
+    db = get_database()
+    try:
+        await features.set_testers_only(db, body.key, body.testers_only)
+    except features.FeatureError as e:
+        raise HTTPException(e.status, e.detail)
+    await admin_log.record(db, admin, "feature_testers_only", {"key": body.key, "on": body.testers_only})
+    return await features.testers_with_names(db)
+
+
 @router.post("/features/all-off")
 async def features_all_off(admin: str = Depends(require_admin)):
     db = get_database()

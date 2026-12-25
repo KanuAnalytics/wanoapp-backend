@@ -32,6 +32,8 @@ async def get_current_user(token: str = Depends(oauth2_scheme)):
             raise credentials_exception
     except JWTError:
         raise credentials_exception
+    from app.services.features import note_viewer
+    note_viewer(user_id)   # testers mode for switches (services/features.py)
     
     return user_id
 

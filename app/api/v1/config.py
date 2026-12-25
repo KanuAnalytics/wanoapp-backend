@@ -145,12 +145,20 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
 
 
 @router.get("/features")
-async def get_app_features():
+async def get_app_features(request: Request):
     db = get_database()
-    doc = await db.config.find_one({"features": {"$type": "object"}}, projection={"features": 1},
-                                   sort=[("_id", -1)]) or {}
-    on = doc.get("features") if isinstance(doc.get("features"), dict) else {}
-    out = {k: on.get(k) is True for k in APP_FEATURES}
+    from app.services import features
+    # Testers mode (Dec 2026): a signed-in tester also sees the testers-only switches.
+    # A missing or bad token is fine here: it just means everyone's switches.
+    viewer = None
+    auth = request.headers.get("authorization") or ""
+    if auth.lower().startswith("bearer "):
+        try:
+            from app.api.deps import get_current_user
+            viewer = await get_current_user(auth[7:].strip())
+        except Exception:
+            viewer = None
+    out = await features.for_viewer(db, viewer)
     # A switch that needs another one is off to the apps while that one is off
     # (comment_plus without comment_guard would break signed-out reading).
     from app.services.features import NEEDS

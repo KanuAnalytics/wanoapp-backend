@@ -208,6 +208,8 @@ TIMEOUT_EXEMPT_PREFIXES = ("/video/upload",)
 
 @app.middleware("http")
 async def timeout_middleware(request, call_next):
+    from app.services.features import note_viewer
+    note_viewer(None)   # each request starts with no tester (services/features.py)
     if request.url.path.startswith(TIMEOUT_EXEMPT_PREFIXES):
         return await call_next(request)
     try:
