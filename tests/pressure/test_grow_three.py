@@ -52,7 +52,7 @@ def cf(monkeypatch):
 
 async def test_pack_off_is_404(client, db):
     await db.config.delete_many({})
-    assert (await client.get("/api/v1/feed/offline-pack", params={"country": "UG"})).status_code == 404
+    assert (await client.get("/api/v1/feed/offline-pack", params={"country": "UG"}, headers={"X-Device-Id": "phone-0001"})).status_code == 404
 
 
 async def test_pack_picks_short_adult_videos_and_mp4s(client, db, cf):
@@ -65,7 +65,7 @@ async def test_pack_picks_short_adult_videos_and_mp4s(client, db, cf):
     young = await make_video(db, teen, duration=20)
     photo = await make_video(db, adult, duration=10, media_type="photo")
     state["ids"] = [ok, long, young, photo]
-    r = await client.get("/api/v1/feed/offline-pack", params={"country": "UG"})
+    r = await client.get("/api/v1/feed/offline-pack", params={"country": "UG"}, headers={"X-Device-Id": "phone-0001"})
     assert r.status_code == 200
     items = r.json()["items"]
     assert [i["id"] for i in items] == [ok]
@@ -74,7 +74,7 @@ async def test_pack_picks_short_adult_videos_and_mp4s(client, db, cf):
     # cached pack: a removed post leaves at once, without asking Cloudflare again
     await db.offline_packs.update_one({}, {"$set": {"items": items * 10}})
     await db.videos.update_one({"_id": ObjectId(ok)}, {"$set": {"moderation": {"state": "removed"}}})
-    assert (await client.get("/api/v1/feed/offline-pack", params={"country": "UG"})).json()["items"] == []
+    assert (await client.get("/api/v1/feed/offline-pack", params={"country": "UG"}, headers={"X-Device-Id": "phone-0001"})).json()["items"] == []
     assert len(calls["enable"]) == 1
 
 
@@ -86,7 +86,7 @@ async def test_pack_not_ready_yet_is_left_out(client, db, cf, monkeypatch):
     a, _ = await make_user(db)
     v = await make_video(db, a, duration=20)
     state["ids"] = [v]
-    assert (await client.get("/api/v1/feed/offline-pack", params={"country": "KE"})).json()["items"] == []
+    assert (await client.get("/api/v1/feed/offline-pack", params={"country": "KE"}, headers={"X-Device-Id": "phone-0001"})).json()["items"] == []
     assert (await db.videos.find_one({"_id": ObjectId(v)}))["offline_mp4"] == "asked"
 
 
@@ -258,3 +258,19 @@ async def test_momo_admin_warns_new_number_and_not_own_phone(client, db):
     await client.post("/api/v1/points/payouts", headers=bh)
     rows = (await client.get("/api/v1/admin/payouts", headers=ah)).json()
     assert next(r for r in rows if r["user"]["id"] == b)["warnings"] == []
+
+
+async def test_pack_daily_phone_cap(client, db, cf, monkeypatch):
+    from app.services import offline_pack
+    calls, state = cf
+    monkeypatch.setattr(offline_pack, "DAILY_PHONES", 2)
+    await _on(db, "offline_pack")
+    a, _ = await make_user(db)
+    state["ids"] = [await make_video(db, a, duration=20)]
+    get = lambda dev: client.get("/api/v1/feed/offline-pack", params={"country": "UG"}, headers={"X-Device-Id": dev})
+    assert len((await get("phone-aaaa1")).json()["items"]) == 1
+    assert len((await get("phone-aaaa2")).json()["items"]) == 1
+    third = (await get("phone-aaaa3")).json()
+    assert third["items"] == [] and third["full"] is True            # cap reached: no download, no Cloudflare minutes
+    assert len((await get("phone-aaaa1")).json()["items"]) == 1      # a phone already in today keeps its pack
+    assert (await get("x")).json()["items"] == []                    # no real phone id: nothing

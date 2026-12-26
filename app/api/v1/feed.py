@@ -971,11 +971,18 @@ async def _viewer_if_signed_in(token: Optional[str] = Depends(oauth2_scheme_opti
 
 @router.get("/offline-pack")
 async def offline_pack_today(country: Optional[str] = Query(None, min_length=2, max_length=2),
-                             current_user: Optional[str] = Depends(_viewer_if_signed_in)):
-    """offline_pack (app 2.3.83): today's short videos to download on Wi-Fi and watch without data."""
+                             current_user: Optional[str] = Depends(_viewer_if_signed_in),
+                             x_device_id: Optional[str] = Header(None, alias="X-Device-Id")):
+    """offline_pack (app 2.3.83): today's short videos to download on Wi-Fi and watch without data.
+    At most offline_pack.DAILY_PHONES phones a day get one (Cloudflare minutes)."""
     from app.services import creator_push, offline_pack
+    import re as _re
     db = get_database()
     await creator_push.require(db, offline_pack.SWITCH)
+    device = _re.sub(r"[^A-Za-z0-9_-]", "", x_device_id or "")[:64]
+    viewer = current_user or (f"d:{device}" if len(device) >= 8 else None)
+    if not await offline_pack.take_daily_slot(db, viewer):
+        return {"pack": None, "items": [], "full": True}
     if current_user and ObjectId.is_valid(current_user):
         u = await db.users.find_one({"_id": ObjectId(current_user)}, {"localization": 1}) or {}
         mine = (u.get("localization") or {}).get("country")

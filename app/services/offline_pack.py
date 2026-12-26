@@ -35,6 +35,9 @@ CANDIDATES = 40
 ASK_PER_BUILD = 12
 CHECK_PER_BUILD = 12
 REBUILD_HOURS = 6
+# Lean (Dec 2026): at most this many phones get a pack a day, whatever Wano's size.
+# 200 phones x 8 videos x <=60 s = at most 1,600 Cloudflare minutes a day (~$1.60).
+DAILY_PHONES = 200
 HOST = "https://videodelivery.net"
 
 
@@ -113,6 +116,25 @@ def _item(d: dict) -> dict:
             "duration": float(d.get("duration") or 0),
             "user": {"username": u.get("username"), "display_name": u.get("display_name"),
                      "profile_picture": u.get("profile_picture")}}
+
+
+async def take_daily_slot(db, viewer: Optional[str]) -> bool:
+    """True when this phone may get today's pack: it already has a slot today, or one is free."""
+    if not viewer:
+        return False
+    day = _now().strftime("%Y-%m-%d")
+    if await db.offline_pack_phones.find_one({"_id": f"{day}:{viewer}"}, {"_id": 1}):
+        return True
+    counter = await db.offline_pack_daily.find_one_and_update(
+        {"_id": day}, {"$inc": {"phones": 1}}, upsert=True, return_document=True)
+    if ((counter or {}).get("phones") or 0) > DAILY_PHONES:
+        await db.offline_pack_daily.update_one({"_id": day}, {"$inc": {"phones": -1, "turned_away": 1}})
+        return False
+    try:
+        await db.offline_pack_phones.insert_one({"_id": f"{day}:{viewer}", "at": _now()})
+    except Exception:
+        pass
+    return True
 
 
 async def pack(db, country: Optional[str]) -> dict:
