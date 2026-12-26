@@ -44,8 +44,21 @@ def state(ch: dict, now: datetime) -> str:
     return "live" if now < ch["ends_at"] else "ended"
 
 
+def display_tag(ch: dict) -> str:
+    """The hashtag as people should read it. It's stored in lowercase (posts match it in
+    any case), so take the capitals from the challenge's own words when they spell it
+    ("#MyCultureDance" in the description); otherwise the stored form."""
+    tag = ch.get("hashtag") or ""
+    for text in (ch.get("description"), ch.get("title")):
+        if isinstance(text, str):
+            for m in re.finditer(r"#(\w+)", text):
+                if m.group(1).lower() == tag.lower():
+                    return m.group(1)
+    return tag
+
+
 def public(ch: dict, now: datetime) -> dict:
-    out = {"id": str(ch["_id"]), "hashtag": ch["hashtag"], "title": ch["title"],
+    out = {"id": str(ch["_id"]), "hashtag": display_tag(ch), "title": ch["title"],
            "description": ch.get("description", ""), "starts_at": ch["starts_at"], "ends_at": ch["ends_at"],
            "prize_points": ch.get("prize_points", 0), "state": state(ch, now)}
     look = ch.get("look") or {}

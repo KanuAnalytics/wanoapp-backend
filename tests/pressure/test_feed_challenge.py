@@ -375,3 +375,11 @@ async def test_switch_on_for_everyone_testers_get_light_rules(client, db, monkey
     await _challenge(db)
     await _old_viewer(db, f"u:{tester}")
     assert (await _card(client, th, page=3)) == {"card": None}       # the 1-in-3 applies again
+
+
+def test_display_tag_takes_capitals_from_the_description():
+    ch = {"hashtag": "myculturedance", "title": "My Culture Dance",
+          "description": "Film your culture's dance, post it with #MyCultureDance. Top 3 win."}
+    assert csvc.display_tag(ch) == "MyCultureDance"
+    assert csvc.display_tag({"hashtag": "foodfromhome", "title": "x", "description": "no tag here"}) == "foodfromhome"
+    assert csvc.display_tag({"hashtag": "dance", "title": "x", "description": "#dancehall vibes #Dance"}) == "Dance"
