@@ -66,7 +66,8 @@ def clean_item(item) -> str:
     t = " ".join(str(item or "").split())
     if not (2 <= len(t) <= ITEM_MAX):
         raise HTTPException(422, f"Say what you sell in 2 to {ITEM_MAX} characters")
-    if _BLOCKED.search(t) or _LINK.search(t) or _DIGITS.search(t):
+    from app.services import blocked_words
+    if _BLOCKED.search(t) or blocked_words.blocked(t) or _LINK.search(t) or _DIGITS.search(t):
         raise HTTPException(422, "Just the item's name, no links, numbers or money words")
     return t
 

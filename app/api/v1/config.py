@@ -172,6 +172,9 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 # Dec 2026, app 2.3.83: a live challenge pops up now and then in For You and New (and on
                 # top of Trending): about 1 in 3 pages, max 3 a day, "Not now" hides it 3 days
                 "feed_challenge",
+                # Dec 2026, app 2.3.83: more kinds of feed card made on the Admin page (Wano TV title,
+                # announcement, sponsor), sharing the challenge cards' place and limits
+                "feed_cards",
                 # Dec 2026, app 2.3.83: today's short trending videos download on Wi-Fi to watch with no data
                 "offline_pack",
                 # Dec 2026, app 2.3.83: approved businesses add "Order on WhatsApp" (item + price) to their videos

@@ -88,6 +88,7 @@ async def list_challenges(current_user: Optional[str] = Depends(get_optional_act
 @_guest_safe.adults_only_for_guests
 async def feed_card(tab: str = Query(..., max_length=20), page: int = Query(1, ge=1, le=10_000),
                     ids: Optional[str] = Query(None, max_length=1200),
+                    kinds: Optional[str] = Query(None, max_length=60),
                     current_user: Optional[str] = Depends(get_optional_active_user),
                     x_device_id: Optional[str] = Header(None, alias="X-Device-Id")):
     """feed_challenge (app 2.3.83): a live challenge to show between posts on this
@@ -98,8 +99,10 @@ async def feed_card(tab: str = Query(..., max_length=20), page: int = Query(1, g
     if not await _cp.on(db, "challenges"):
         return {"card": None}
     page_ids = [i for i in (ids or "").split(",") if i][:40]
+    from app.services import feed_cards as _fc
+    can = {k for k in (kinds or "").split(",") if k in _fc.KINDS}       # feed_cards: what this app can show
     got = await challenge_card.pick(db, key=challenge_card.viewer_key(current_user, x_device_id),
-                                    current_user=current_user, tab=tab, page=page, ids=page_ids)
+                                    current_user=current_user, tab=tab, page=page, ids=page_ids, kinds=can)
     return got or {"card": None}
 
 

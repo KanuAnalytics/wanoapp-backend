@@ -133,7 +133,7 @@ $("logout").addEventListener("click", () => logout());
 
 const PAGES = [
   ["overview", "Overview"], ["payouts", "Payouts"], ["pool", "Cash pool"], ["creators", "Creators"], ["paidcreators", "Paid creators"], ["political", "Political posts"],
-  ["kampala", "Kampala growth"], ["whatsapp", "WhatsApp"], ["moderation", "Reported posts"], ["messagereports", "Reported messages"], ["quickreports", "Reported quick posts"], ["commentreports", "Reported comments"], ["safety", "Safety record"], ["mod", "Moderation"], ["staff", "Staff"], ["team", "Wano Team"], ["whatsnew", "What's new"], ["groups", "Groups"], ["hirejobs", "Hire jobs"], ["business", "Business & Promote"], ["bringin", "Creators coming over"], ["challenges", "Challenges"], ["picks", "Wano Picks"], ["studio", "Studio"], ["music", "Music library"], ["cities", "Cities"], ["categories", "Categories"], ["films", "Film submissions"], ["tvtitles", "Wano TV titles"], ["tvnumbers", "Wano TV numbers"], ["tvstrip", "Wano TV strip"], ["tvreports", "Wano TV owner reports"], ["siteenq", "Website enquiries"], ["sitemail", "Mailing list"], ["sitedel", "Account deletion"], ["flyers", "Local flyers"], ["places", "Places"], ["failedups", "Failed uploads"], ["switches", "Feature switches"], ["updates", "Force update"], ["speed", "Speed"], ["storage", "Video storage"], ["log", "Activity log"],
+  ["kampala", "Kampala growth"], ["whatsapp", "WhatsApp"], ["moderation", "Reported posts"], ["messagereports", "Reported messages"], ["quickreports", "Reported quick posts"], ["commentreports", "Reported comments"], ["safety", "Safety record"], ["mod", "Moderation"], ["staff", "Staff"], ["team", "Wano Team"], ["whatsnew", "What's new"], ["groups", "Groups"], ["hirejobs", "Hire jobs"], ["business", "Business & Promote"], ["bringin", "Creators coming over"], ["challenges", "Challenges"], ["feedcards", "Feed cards"], ["picks", "Wano Picks"], ["studio", "Studio"], ["music", "Music library"], ["cities", "Cities"], ["categories", "Categories"], ["films", "Film submissions"], ["tvtitles", "Wano TV titles"], ["tvnumbers", "Wano TV numbers"], ["tvstrip", "Wano TV strip"], ["tvreports", "Wano TV owner reports"], ["siteenq", "Website enquiries"], ["sitemail", "Mailing list"], ["sitedel", "Account deletion"], ["flyers", "Local flyers"], ["places", "Places"], ["failedups", "Failed uploads"], ["switches", "Feature switches"], ["updates", "Force update"], ["speed", "Speed"], ["storage", "Video storage"], ["log", "Activity log"],
 ];
 let current = "overview";
 const counts = {};
@@ -185,6 +185,7 @@ const FEATURES = {
   challenge_live: ["Challenges that look alive (app 2.3.82)", "Challenge pages lead with video: the example (or the top entry) plays muted for a few seconds, then waits for a tap (Cloudflare bills watched minutes). \"312 joined\" with a few faces (only people 16+ with a known birthday), views on every entry, tap an entry to swipe through all of them, and a Join button that stays on screen. The list shows the same joined line. Data saver: pictures only. Needs Challenges (visual). Off: as before."],
   fy_taste: ["For You learns what each person likes (server)", "For You looks at how this person watched in the last 3 days. Creators whose posts they watch to the end move up their feed; creators they swiped away in the first seconds twice or more (and never finished) move to the back, never removed. People they follow are never pushed back. Only their own watching counts, so nobody can push or bury a creator for others. Works with every app version. Off: as before."],
   feed_challenge: ["Challenges pop up in the feeds (app 2.3.83)", "Now and then a live challenge shows up as a full-screen card between posts in For You and New, and as a strip on top of Trending: a playing clip, faces of who joined, days left, Join / See entries / Not now. About 1 in 3 pages, never in the first 4 posts, at most 3 a day per person, never twice within 3 minutes, nothing on a brand-new person's first page. 'Not now' hides that challenge for 3 days; once someone posts to it they never see its card again. Sponsored challenges only in their countries. Needs Challenges (visual). Off: no cards."],
+  feed_cards: ["More feed cards: Wano TV, announcements, sponsors (app 2.3.83)", "Cards you make on the Feed cards page (a Wano TV title with \"Watch on Wano TV\", an announcement from Wano, or a card always labelled \"Sponsored\") take turns with challenge cards in the same place between posts in For You and New. They share the same limits, so more kinds never means more cards; how often is set on the Feed cards page. Buttons only open places inside Wano or wanoafrica.com. A Wano TV card stops if the title is hidden; 16+/18+ titles only go to known adults. Sponsor cards can be limited to countries and to 18+, and never betting, loans, crypto or adult brands. Older apps never get these. Needs Challenges pop up in the feeds. Off: challenge cards only."],
   offline_pack: ["Watch without data (app 2.3.83)", "People who tap 'Save videos for no data' on Discover get today's pack on Wi-Fi: 8 short trending videos (up to 60 s) from their country, creators 16+ only. They play later with no data (Discover strip, and a button when the feed can't load), and the app shows how much data it saved. Only the newest pack stays on the phone; a removed or private post leaves the pack. Cost: Cloudflare counts each download as delivery minutes, watched or not, so it's opt-in, a phone only takes a new pack once it watched at least 2 of the last one, and at most 200 phones a day get a pack (at most about 1,600 Cloudflare minutes a day). Off: nothing is downloaded."],
   order_button: ["Order on WhatsApp (app 2.3.83)", "Approved business accounts add an Order button to their own video posts (from Edit post): what they sell and the price in their currency. Viewers tap Order and WhatsApp opens to the business's account phone number with the message ready. Wano never touches the money. The number is never shown in the feed, only handed out on a tap (20 a day per person). No loans, betting, crypto, fees, links or numbers in the item. At most 2 Order buttons per page of the feeds. Needs Business accounts. Off: no buttons."],
   momo_payouts: ["Payouts to mobile money (app 2.3.83)", "Creators pick their network (MTN MoMo, M-Pesa, Airtel Money, Orange Money, Wave, OPay…) and the number must be from their country (07… becomes +256 7…). In Payouts you see the network, can download a batch per network for bulk payment, and mark each paid with the network's transaction ID; the creator gets a push and sees 'Paid · MTN · ref …'. Wano never sends money by itself. Needs Cash earnings. Off: payouts as before."],
@@ -1516,6 +1517,107 @@ const RENDER = {
           }}) : null, el("button", { class: "btn small secondary", style: "margin-left: 6px;", text: "Look", onclick: () => challengeLook(c, main) })))))) : el("div", { class: "empty", text: "No challenges yet." }))));
   },
 
+  async feedcards(main) {
+    // feed_cards (app 2.3.83): Wano TV / announcement / sponsor cards, and "How often" for all feed cards.
+    const d = await api("GET", "/feed-cards/admin/all");
+    const local = (x) => new Date(x.getTime() - x.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    const now = new Date();
+    const SCREEN_NAMES = { wano_tv: "Wano TV", discover: "Discover", challenges: "Challenges", trending: "Trending", hire: "Hire a creator",
+      upload: "Post a video", no_data: "Watch without data", whats_new: "What's new", business: "Business accounts" };
+    const KIND_NAMES = { tv: "Wano TV title", note: "Announcement from Wano", sponsor: "Sponsored" };
+    const f = {
+      kind: el("select", {}, ...d.kinds.map((k) => el("option", { value: k, text: KIND_NAMES[k] || k }))),
+      title: el("input", { type: "text", maxlength: 60, placeholder: "Big title (2–60 characters)" }),
+      body: el("textarea", { rows: 2, maxlength: 160, placeholder: "A line or two (optional, up to 160)" }),
+      cta: el("input", { type: "text", maxlength: 24, placeholder: "Button, e.g. Watch now" }),
+      image: el("input", { type: "text", maxlength: 1024, placeholder: "Picture link (or upload below)" }),
+      file: el("input", { type: "file", accept: "image/*" }),
+      ttype: el("select", {}, ...[["tv", "A Wano TV title"], ["challenge", "A challenge"], ["profile", "A creator (@username, 16+)"],
+        ["screen", "A screen in Wano"], ["link", "A page on wanoafrica.com"]].map(([v, t]) => el("option", { value: v, text: t }))),
+      tvalue: el("input", { type: "text", maxlength: 300, placeholder: "@username or https://wanoafrica.com/…" }),
+      tvPick: el("select", { style: "display:none" }, ...(d.titles.length ? d.titles.map((t) => el("option", { value: t.id, text: `${t.title}${t.age_rating ? " (" + t.age_rating + ")" : ""}` }))
+        : [el("option", { value: "", text: "No live Wano TV titles" })])),
+      chPick: el("select", { style: "display:none" }, ...(d.challenges.length ? d.challenges.map((c) => el("option", { value: c.id, text: `#${c.hashtag} · ${c.title}` }))
+        : [el("option", { value: "", text: "No live or coming challenges" })])),
+      screen: el("select", { style: "display:none" }, ...d.screens.map((k) => el("option", { value: k, text: SCREEN_NAMES[k] || k }))),
+      starts: el("input", { type: "datetime-local", value: local(now) }),
+      ends: el("input", { type: "datetime-local", value: local(new Date(now.getTime() + 7 * 864e5)) }),
+      countries: el("input", { type: "text", maxlength: 80, placeholder: "UG, KE (empty = everywhere)" }),
+      adults: el("input", { type: "checkbox" }),
+      sponsor: el("input", { type: "text", maxlength: 40, placeholder: "Brand name (sponsored cards)" }),
+    };
+    const sync = () => { const t = f.ttype.value; f.screen.style.display = t === "screen" ? "" : "none";
+      f.tvPick.style.display = t === "tv" ? "" : "none"; f.chPick.style.display = t === "challenge" ? "" : "none";
+      f.tvalue.style.display = t === "profile" || t === "link" ? "" : "none";
+      f.sponsor.parentElement.style.display = f.kind.value === "sponsor" ? "" : "none";
+      if (f.kind.value === "tv" && t !== "tv") { f.ttype.value = "tv"; return sync(); } f.ttype.disabled = f.kind.value === "tv"; };
+    f.ttype.onchange = sync; f.kind.onchange = sync;
+    f.file.onchange = async () => {
+      const file = f.file.files[0]; if (!file) return;
+      if (file.size > 20 * 1024 * 1024) return toast("The picture is over 20 MB", true);
+      const fd = new FormData(); fd.append("photo", file);
+      const out = await act(null, () => apiForm("/admin/studio/photo", fd), "Picture uploaded");
+      if (out && out.url) f.image.value = out.url;
+    };
+    const create = el("button", { class: "btn", text: "Create card", onclick: async (e) => {
+      const st = new Date(f.starts.value), en = new Date(f.ends.value);
+      if (isNaN(st) || isNaN(en)) return toast("Pick a start and end", true);
+      const tv = { screen: f.screen.value, tv: f.tvPick.value, challenge: f.chPick.value }[f.ttype.value] ?? f.tvalue.value.trim();
+      if (!tv) return toast("Pick where the button goes", true);
+      const body = { kind: f.kind.value, title: f.title.value.trim(), body: f.body.value.trim(), cta: f.cta.value.trim(),
+        image: f.image.value.trim() || null, target: { type: f.ttype.value, value: tv }, starts_at: st.toISOString(), ends_at: en.toISOString(),
+        countries: f.countries.value.split(/[ ,]+/).map((x) => x.trim()).filter(Boolean), adults_only: f.adults.checked,
+        sponsor: f.kind.value === "sponsor" ? { name: f.sponsor.value.trim() } : null };
+      const ok = await confirmBox("Create this card?", `${KIND_NAMES[body.kind]}: ${body.title}\n${when(body.starts_at)} to ${when(body.ends_at)}\nIt takes turns with challenge cards once "More feed cards" is switched on.`, "Create");
+      if (!ok) return;
+      if (await act(e.target, () => api("POST", "/feed-cards/admin", body), "Card created")) RENDER.feedcards(main);
+    }});
+    // How often (all feed cards, challenges included)
+    const L = d.limits, S = d.settings;
+    const NAMES = { chance_pct: "% of feed pages that get a card", daily: "Cards a day per person", gap_minutes: "Minutes between two cards",
+      new_viewer_hours: "Hours before someone new gets one on their first page", first_pos: "Earliest place on a page (after N posts)", last_pos: "Latest place on a page" };
+    const inputs = {};
+    const settingRows = Object.keys(L).map((k) => { inputs[k] = el("input", { type: "number", min: L[k][1], max: L[k][2], value: S[k] });
+      return el("label", { class: "field" }, el("span", { text: `${NAMES[k] || k} (${L[k][1]}–${L[k][2]}, normal ${L[k][0]})` }), inputs[k]); });
+    const saveSettings = el("button", { class: "btn secondary", text: "Save how often", onclick: async (e) => {
+      const body = {}; for (const k of Object.keys(inputs)) body[k] = Math.round(Number(inputs[k].value));
+      if (await act(e.target, () => api("PUT", "/feed-cards/admin-settings", body), "Saved: applies straight away")) RENDER.feedcards(main);
+    }});
+    const pill = { live: "green", upcoming: "amber", ended: "grey" };
+    const TITLE = Object.fromEntries(d.titles.map((t) => [t.id, t.title])), CH = Object.fromEntries(d.challenges.map((c) => [c.id, "#" + c.hashtag]));
+    const target = (t) => t.type === "screen" ? (SCREEN_NAMES[t.value] || t.value) : t.type === "profile" ? "@" + (t.username || t.value)
+      : t.type === "tv" ? "Wano TV: " + (TITLE[t.value] || "a title no longer live") : t.type === "challenge" ? (CH[t.value] || "a challenge that ended") : t.value;
+    main.replaceChildren(...head("Feed cards", "Wano TV titles, announcements and sponsors as full-screen cards between posts. They take turns with challenge cards and share their limits. Needs the \"More feed cards\" switch (app 2.3.83)."),
+      el("div", { class: "two" },
+        el("div", { class: "card" }, el("h3", { text: "New card" }),
+          el("label", { class: "field" }, el("span", { text: "Kind" }), f.kind),
+          el("label", { class: "field" }, el("span", { text: "Title" }), f.title),
+          el("label", { class: "field" }, el("span", { text: "Words" }), f.body),
+          el("label", { class: "field" }, el("span", { text: "Button" }), f.cta),
+          el("label", { class: "field" }, el("span", { text: "Picture (a Wano TV card uses the title's poster if empty)" }), f.image, f.file),
+          el("label", { class: "field" }, el("span", { text: "The button opens" }), f.ttype, f.tvPick, f.chPick, f.tvalue, f.screen),
+          el("label", { class: "field" }, el("span", { text: "Sponsor" }), f.sponsor),
+          el("div", { class: "two", style: "gap: 10px;" },
+            el("label", { class: "field" }, el("span", { text: "Starts" }), f.starts),
+            el("label", { class: "field" }, el("span", { text: "Ends (30 days at most)" }), f.ends)),
+          el("label", { class: "field" }, el("span", { text: "Only in these countries" }), f.countries),
+          el("label", { class: "field" }, el("span", { text: "Only known adults (18+)" }), f.adults), create),
+        el("div", {},
+          el("div", { class: "card" }, el("h3", { text: "Cards" }), d.cards.length ? el("table", {}, el("tbody", {}, ...d.cards.map((c) => el("tr", {},
+            el("td", {}, el("div", { style: "font-weight: 600;", text: c.title }),
+              el("div", { class: "small muted", text: `${KIND_NAMES[c.kind] || c.kind}${c.sponsor ? " · " + c.sponsor.name : ""} · opens ${target(c.target)}` }),
+              el("div", { class: "small muted", text: `${when(c.starts_at)} – ${when(c.ends_at)}${c.countries.length ? " · " + c.countries.join(", ") : ""}${c.adults_only ? " · 18+" : ""}` }),
+              el("div", { class: "small", text: `Shown ${c.stats.served} · on screen ${c.stats.seen} · tapped ${c.stats.tap}` })),
+            el("td", {}, el("span", { class: "pill " + pill[c.state], text: c.state })),
+            el("td", { style: "text-align: right;" }, c.state !== "ended" ? el("button", { class: "btn ghost-danger small", text: "End now", onclick: async (e) => {
+              if (!(await confirmBox(`End "${c.title}" now?`, "It stops showing straight away.", "End now", true))) return;
+              if (await act(e.target, () => api("POST", `/feed-cards/admin/${c.id}/end`), "Card ended")) RENDER.feedcards(main);
+            }}) : null))))) : el("div", { class: "empty", text: "No cards yet." })),
+          el("div", { class: "card" }, el("h3", { text: "How often (all feed cards)" }),
+            el("p", { class: "small muted", text: "Applies to challenge cards too. Changes apply straight away, no app update." }), ...settingRows, saveSettings))));
+    sync();
+  },
+
   async picks(main) {
     const rows = (await api("GET", "/admin/picks")).items;
     const video = el("input", { type: "text", placeholder: "Post link or post ID", maxlength: 500 });
@@ -2398,6 +2500,10 @@ const RENDER = {
         case "not_original": return "Marked a post as not original";
         case "original_again": return "Cleared a post's not-original mark";
         case "challenge_create": return `Created #${d.hashtag}`;
+        case "feed_card_create": return `Created feed card "${d.title}"`;
+        case "feed_card_edit": return `Edited feed card "${d.title}"`;
+        case "feed_card_end": return `Ended a feed card`;
+        case "feed_card_settings": return `Changed how often feed cards show`;
         case "challenge_end": return `Ended #${d.hashtag}`;
         case "phone_post_delete": return `Deleted post ${d.post} · creator ${d.user} · reason: ${d.reason === "not_supplied" ? "not supplied by app" : d.reason}`;
         case "moderation_restore": return "Restored a reported post";

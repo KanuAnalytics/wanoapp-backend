@@ -75,7 +75,7 @@ def clean_sponsor(body: dict) -> dict:
     """Sponsored challenges: a brand name, its logo, the prize in plain words and who pays it.
     Betting, loans, crypto and adult brands are never accepted (staff decide; the words are checked too)."""
     from fastapi import HTTPException
-    bad = re.compile(r"(?:bet(?:s|ting)?|casino|\bodds|\bloans?|crypto|bitcoin|forex|xxx)\b", re.I)
+    from app.services.blocked_words import PROMO as bad
     name = " ".join(str(body.get("name") or "").split())
     prize = " ".join(str(body.get("prize") or "").split())
     terms = " ".join(str(body.get("terms") or "").split())

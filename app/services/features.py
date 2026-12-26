@@ -28,6 +28,8 @@ NEEDS = {"boost": "points", "earnings": "points", "tv_play": "tv_series",
          "challenge_live": "challenge_plus",
          # Challenge cards in the feeds need challenges (and their visual version for the cover).
          "feed_challenge": "challenge_plus",
+         # Other feed cards share the challenge cards' place, limits and app code.
+         "feed_cards": "feed_challenge",
          # Order buttons are for approved business accounts; mobile money payouts sit on cash earnings.
          "order_button": "business", "momo_payouts": "earnings"}
 

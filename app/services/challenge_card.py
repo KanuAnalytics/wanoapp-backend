@@ -277,41 +277,44 @@ def _days_left(ch: dict, now: datetime) -> int:
 
 
 async def pick(db, *, key: Optional[str], current_user: Optional[str], tab: str, page: int,
-               ids: Optional[list] = None, rng: Optional[random.Random] = None) -> Optional[dict]:
-    """The card for this page, or None."""
-    from app.services import challenges as svc, creator_push
+               ids: Optional[list] = None, rng: Optional[random.Random] = None,
+               kinds: Optional[set] = None) -> Optional[dict]:
+    """The card for this page, or None. `kinds`: the other card kinds this app can show
+    (feed_cards.KINDS); apps before 2.3.83 send none and only ever get challenges."""
+    from app.services import challenges as svc, creator_push, feed_cards
     rng = rng or random
     now = svc._naive(svc._utcnow())
     if not key or tab not in TABS:
         return None
+    cfg = await feed_cards.settings(db)           # "How often" on the Admin page
     st = await _state(db, key, now)
-    preview = await _tester_preview(db, current_user)
+    tester = await _tester_preview(db, current_user)
     first_seen = st.get("first_seen")
     if not isinstance(first_seen, datetime):
         # Remember when we first saw this viewer; they get nothing on this first page.
         await db.challenge_cards.update_one({"_id": key}, {"$setOnInsert": {"first_seen": now}}, upsert=True)
         first_seen = now
-    if not preview:
-        if page <= 1 and now - first_seen < NEW_VIEWER:
+    if not tester:
+        if page <= 1 and now - first_seen < timedelta(hours=cfg["new_viewer_hours"]):
             return None
-        if st.get("shown", 0) >= DAILY:
+        if st.get("shown", 0) >= cfg["daily"]:
             return None
     last = st.get("last_shown")
     # The gap keeps cards from interrupting scrolling; the strip on Trending interrupts nothing.
-    if tab != "trending" and isinstance(last, datetime) and now - last < (PREVIEW_GAP if preview else GAP):
+    gap = PREVIEW_GAP if tester else timedelta(minutes=cfg["gap_minutes"])
+    if tab != "trending" and isinstance(last, datetime) and now - last < gap:
         return None
-    if not preview and rng.random() >= CHANCE:
+    if not tester and rng.random() >= cfg["chance_pct"] / 100:
         return None
 
-    docs = await db.challenges.find({"starts_at": {"$lte": now}, "ends_at": {"$gt": now},
-                                     "ended_early_by": {"$exists": False}}).to_list(50)
-    if not docs:
-        return None
     viewer = None
     if current_user and ObjectId.is_valid(current_user):
         viewer = await db.users.find_one({"_id": ObjectId(current_user)}, {"localization": 1, "date_of_birth": 1})
-    sponsored = await creator_push.on(db, svc.SPONSOR_SWITCH)
     hidden = {k: v for k, v in (st.get("hidden") or {}).items() if isinstance(v, datetime) and v > now}
+
+    docs = await db.challenges.find({"starts_at": {"$lte": now}, "ends_at": {"$gt": now},
+                                     "ended_early_by": {"$exists": False}}).to_list(50)
+    sponsored = await creator_push.on(db, svc.SPONSOR_SWITCH)
     cands = []
     for ch in docs:
         if str(ch["_id"]) in hidden:
@@ -319,11 +322,18 @@ async def pick(db, *, key: Optional[str], current_user: Optional[str], tab: str,
         # A sponsored challenge never pops up outside its countries, whatever the sponsor switch says.
         if isinstance(ch.get("sponsor"), dict) and not svc.sponsor_visible(ch, viewer):
             continue
-        if current_user and not preview and await _joined(db, current_user, ch):
+        if current_user and not tester and await _joined(db, current_user, ch):
             continue
         cands.append(ch)
-    if not cands:
+    # Other kinds (Wano TV, announcements, sponsors): only for apps that can show them, in the feeds.
+    extras = []
+    if kinds and tab != "trending" and await creator_push.on(db, feed_cards.SWITCH):
+        extras = [d for d in await feed_cards.live(db, viewer, now)
+                  if d["kind"] in kinds and str(d["_id"]) not in hidden]
+    if not cands and not extras:
         return None
+    position = rng.randint(cfg["first_pos"], cfg["last_pos"])
+
     # The right moment: a challenge that fits a post on this page goes right after it.
     after, ch = None, None
     if ids and tab != "trending":
@@ -333,9 +343,13 @@ async def pick(db, *, key: Optional[str], current_user: Optional[str], tab: str,
                 ch = c
                 break
     if ch is None:
-        # Ending soonest first, with some chance for the others.
-        cands.sort(key=lambda c: c["ends_at"])
-        ch = cands[0] if len(cands) == 1 or rng.random() < 0.6 else rng.choice(cands[1:])
+        # Ending soonest first, with some chance for the others (challenges and other kinds alike).
+        pool = sorted(cands + extras, key=lambda c: c["ends_at"])
+        chosen = pool[0] if len(pool) == 1 or rng.random() < 0.6 else rng.choice(pool[1:])
+        if "kind" in chosen and chosen.get("kind") in feed_cards.KINDS and "hashtag" not in chosen:
+            await feed_cards.count(db, chosen["_id"], "served")
+            return {"card": feed_cards.public(chosen, now), "kind": chosen["kind"], "position": position, "tab": tab}
+        ch = chosen
 
     out = svc.public(ch, now)
     if sponsored:
@@ -343,26 +357,26 @@ async def pick(db, *, key: Optional[str], current_user: Optional[str], tab: str,
     info = await svc.live_info(db, ch)
     joined = info.get("joined") or 0
     # Only the video Wano picked ever plays on a card in the feeds.
-    preview = info.get("preview")
+    clip = info.get("preview")
     example = (ch.get("look") or {}).get("example_video")
-    if not (preview and example and preview.get("video_id") == example):
-        preview = None
+    if not (clip and example and clip.get("video_id") == example):
+        clip = None
     vc = ((viewer or {}).get("localization") or {}).get("country")
-    out.update({"faces": info.get("faces") or [], "preview": preview,
+    out.update({"faces": info.get("faces") or [], "preview": clip,
                 "joined": joined if joined >= FEW else None, "few": joined < FEW,
                 "days_left": _days_left(ch, now),
                 "sound": await sound_of(db, ch),
                 "battle": battle(await countries(db, ch), vc if isinstance(vc, str) else None)})
     await count(db, ch["_id"], "served")
-    got = {"card": out, "position": rng.randint(FIRST_POS, LAST_POS), "tab": tab}
+    got = {"card": out, "kind": "challenge", "position": position, "tab": tab}
     if after:
         got.update({"after_id": after, "context": True})
     return got
 
 
-async def seen(db, key: Optional[str], challenge_id: str) -> int:
-    """A card was on screen: counts towards today's limit. Returns how many today."""
-    from app.services import challenges as svc
+async def seen(db, key: Optional[str], challenge_id: str, kind: str = "challenge") -> int:
+    """A card (of any kind) was on screen: counts towards today's limit. Returns how many today."""
+    from app.services import challenges as svc, feed_cards
     if not key:
         return 0
     now = svc._naive(svc._utcnow())
@@ -371,8 +385,11 @@ async def seen(db, key: Optional[str], challenge_id: str) -> int:
     await db.challenge_cards.update_one(
         {"_id": key}, {"$set": {"day": _today(now), "shown": shown, "last_shown": now},
                        "$setOnInsert": {"first_seen": now}}, upsert=True)
-    if shown <= DAILY:            # a troll hammering this from one phone doesn't inflate the numbers
-        await count(db, challenge_id, "seen")
+    if shown <= max(DAILY, (await feed_cards.settings(db))["daily"]):   # a troll hammering this doesn't inflate the numbers
+        if kind == "challenge":
+            await count(db, challenge_id, "seen")
+        else:
+            await feed_cards.count(db, challenge_id, "seen")
     return shown
 
 
