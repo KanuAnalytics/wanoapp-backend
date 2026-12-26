@@ -1000,6 +1000,60 @@ async def check_status_file(video_id: str, current_user: str = Depends(get_curre
     return await _status_file(video_id, current_user)
 
 
+class OrderButtonIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    item: str = Field(..., max_length=200)
+    price: int
+
+
+@router.put("/{video_id}/order-button")
+async def set_order_button(video_id: str, body: OrderButtonIn, current_user: str = Depends(get_current_active_user)):
+    """order_button (app 2.3.83): an approved business puts "Order on WhatsApp" on its own post."""
+    from app.services import creator_push, order_button
+    db = get_database()
+    await creator_push.require(db, order_button.SWITCH)
+    return {"order": await order_button.set_button(db, video_id, current_user, body.item, body.price)}
+
+
+@router.get("/{video_id}/order-button")
+async def get_order_button(video_id: str, current_user: str = Depends(get_current_active_user)):
+    """The owner's view: can this post have one, the currency, what's on it now and how many tapped."""
+    from app.services import business, creator_push, order_button
+    db = get_database()
+    await creator_push.require(db, order_button.SWITCH)
+    if not ObjectId.is_valid(video_id):
+        raise HTTPException(status_code=404, detail="Post not found")
+    v = await db.videos.find_one({"_id": ObjectId(video_id), "creator_id": ObjectId(current_user)}, {"order": 1, "order_taps": 1})
+    if not v:
+        raise HTTPException(status_code=404, detail="Post not found")
+    u = await db.users.find_one({"_id": ObjectId(current_user)}, {"business": 1, "localization": 1, "phone_number": 1})
+    return {"allowed": business.approved(u) and bool(order_button.phone_digits(u or {})),
+            "approved_business": business.approved(u), "has_phone": bool(order_button.phone_digits(u or {})),
+            "currency": order_button.currency_for(business.country_of(u or {})),
+            "order": order_button.out(v.get("order")), "taps": int(v.get("order_taps") or 0)}
+
+
+@router.delete("/{video_id}/order-button")
+async def remove_order_button(video_id: str, current_user: str = Depends(get_current_active_user)):
+    from app.services import creator_push, order_button
+    db = get_database()
+    await creator_push.require(db, order_button.SWITCH)
+    return await order_button.remove_button(db, video_id, current_user)
+
+
+@router.post("/{video_id}/order")
+async def tap_order(video_id: str, current_user: Optional[str] = Depends(get_optional_active_user),
+                    x_device_id: Optional[str] = Header(None, alias="X-Device-Id")):
+    """Order tapped: the WhatsApp link to the business (never shown in the feed itself)."""
+    from app.services import creator_push, order_button
+    db = get_database()
+    await creator_push.require(db, order_button.SWITCH)
+    viewer = current_user or (f"d:{re.sub(r'[^A-Za-z0-9_-]', '', x_device_id or '')[:64]}" if x_device_id else None)
+    if not viewer or viewer == "d:":
+        raise HTTPException(status_code=400, detail="Update Wano to order")
+    return await order_button.tap(db, video_id, viewer)
+
+
 @router.post("/{video_id}/not-interested", status_code=status.HTTP_200_OK)
 async def not_interested(
     video_id: str,

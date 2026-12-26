@@ -786,13 +786,27 @@ def _hint(account: str) -> str:
     return "•••• " + account[-4:] if len(account) > 4 else "••••"
 
 
-async def set_payout_account(db, user: ObjectId, method: str, account: str, country: str) -> dict:
+async def set_payout_account(db, user: ObjectId, method: str, account: str, country: str,
+                             operator: Optional[str] = None) -> dict:
     a = normalize_account(method, account)
     if not a or not isinstance(country, str) or not re.fullmatch(r"[A-Za-z]{2}", country):
         raise PointsError(422, "Check the payout method, number and country")
-    await db.payout_accounts.update_one({"_id": user}, {"$set": {
-        "method": method, "account": a, "country": country.lower(), "updated_at": _naive(_utcnow())}}, upsert=True)
-    return {"method": method, "country": country.lower(), "account_hint": _hint(a)}
+    extra = {}
+    from app.services import creator_push, momo
+    if method == "mobile_money" and await creator_push.on(db, momo.SWITCH):
+        # momo_payouts: the network, and a number that really is from that country.
+        if not momo.operator_name(country, operator):
+            raise PointsError(422, "Pick your mobile money network")
+        a = momo.normalize_number(country, account)
+        if not a:
+            raise PointsError(422, "That number isn't a mobile money number from the country you picked")
+        extra = {"operator": operator}
+    unset = {} if extra else {"operator": 1}
+    update = {"$set": {"method": method, "account": a, "country": country.lower(), "updated_at": _naive(_utcnow()), **extra}}
+    if unset:
+        update["$unset"] = unset
+    await db.payout_accounts.update_one({"_id": user}, update, upsert=True)
+    return {"method": method, "country": country.lower(), "account_hint": _hint(a), **extra}
 
 
 async def request_payout(db, user: ObjectId) -> dict:
@@ -810,17 +824,36 @@ async def request_payout(db, user: ObjectId) -> dict:
     pid = ObjectId()
     await db.points_payouts.insert_one({"_id": pid, "user_id": user, "cents": cents, "state": "requested",
                                         "at": _naive(_utcnow()),
-                                        "payout_account": {k: acct.get(k) for k in ("method", "account", "country")}})
+                                        "payout_account": {k: acct.get(k) for k in ("method", "account", "country", "operator")
+                                                           if acct.get(k) is not None}})
     return {"id": str(pid), "usd": cents / 100, "state": "requested"}
 
 
-async def decide_payout(db, pid: ObjectId, approve: bool, admin: str) -> dict:
+async def decide_payout(db, pid: ObjectId, approve: bool, admin: str, ref: Optional[str] = None) -> dict:
+    from app.services import creator_push, momo
+    extra = {}
+    if approve and await creator_push.on(db, momo.SWITCH):
+        cur = await db.points_payouts.find_one({"_id": pid}, {"payout_account": 1})
+        if ((cur or {}).get("payout_account") or {}).get("method") == "mobile_money":
+            clean = momo.clean_ref(ref)
+            if not clean:
+                raise PointsError(422, "Type the mobile money transaction ID from the payment")
+            extra = {"ref": clean}
     p = await db.points_payouts.find_one_and_update(
         {"_id": pid, "state": "requested"},
         {"$set": {"state": "approved" if approve else "rejected", "decided_by": admin,
-                  "decided_at": _naive(_utcnow())}}, return_document=ReturnDocument.AFTER)
+                  "decided_at": _naive(_utcnow()), **extra}}, return_document=ReturnDocument.AFTER)
     if not p:
         raise PointsError(409, "This payout was already decided")
+    if approve and extra:
+        try:
+            from app.services import business
+            acct = p.get("payout_account") or {}
+            net = momo.operator_name(acct.get("country"), acct.get("operator")) or "mobile money"
+            await business.notify(db, p["user_id"], "You've been paid 💸",
+                                  f"Wano sent ${p['cents'] / 100:.2f} to your {net}. Ref {extra['ref']}.", {"type": "payout"})
+        except Exception:
+            logger.info("payout push failed", exc_info=True)
     if not approve:
         await db.earnings_wallet.update_one({"_id": p["user_id"]}, {"$inc": {"cents": p["cents"]}}, upsert=True)
     return {"id": str(pid), "state": p["state"], "usd": p["cents"] / 100}
@@ -946,8 +979,22 @@ async def _earnings(db, user: ObjectId) -> dict:
             "payout_minimum_usd": cash_minimum_cents() / 100,
             "can_request_payout": cents >= cash_minimum_cents() and bool(acct),
             "payout_account": {"method": acct["method"], "country": acct.get("country"),
-                               "account_hint": _hint(acct["account"])} if acct else None,
+                               "account_hint": _hint(acct["account"]),
+                               **({"operator": acct["operator"]} if acct.get("operator") else {})} if acct else None,
+            "payouts": await _recent_payouts(db, user),
             "last_share": {"month": last["month"], "points": last["points"], "usd": last["cents"] / 100} if last else None}
+
+
+async def _recent_payouts(db, user: ObjectId) -> list:
+    """The creator's last few payouts, with the network and transaction ID once paid (momo_payouts)."""
+    from app.services import momo
+    out = []
+    async for p in db.points_payouts.find({"user_id": user}).sort("at", -1).limit(5):
+        a = p.get("payout_account") or {}
+        out.append({"usd": p.get("cents", 0) / 100, "state": p.get("state"), "at": p.get("at"),
+                    "paid_at": p.get("decided_at") if p.get("state") == "approved" else None,
+                    "ref": p.get("ref"), "network": momo.operator_name(a.get("country"), a.get("operator"))})
+    return out
 
 
 async def public_pool(db) -> dict:

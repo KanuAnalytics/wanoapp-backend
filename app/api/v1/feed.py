@@ -85,6 +85,8 @@ class FeedVideo(BaseModel):
     # "business_id"}; the app shows "Sponsored · name" and "Not interested".
     # Only sent to apps that ask with sponsored=1.
     sponsor: Optional[dict] = None
+    # order_button (2.3.83): {item, price, currency, label} on an approved business's post.
+    order: Optional[dict] = None
     # bring_in: "First posted on TikTok · Mar 2026" for a video made for another app.
     first_posted_on: Optional[str] = None
 
@@ -157,7 +159,8 @@ async def _with_replies(videos: List["FeedVideo"]) -> List["FeedVideo"]:
             return videos
         db = get_database()
         docs = await db.videos.find({"_id": {"$in": ids}},
-                                    {"remix_count": 1, "reply_to": 1, "ai_generated": 1, "show_me": 1, "edited_at": 1}).to_list(len(ids))
+                                    {"remix_count": 1, "reply_to": 1, "ai_generated": 1, "show_me": 1, "edited_at": 1,
+                                     "order": 1, "creator_id": 1}).to_list(len(ids))
         by_id = {str(d["_id"]): d for d in docs}
         links = await replies.feed_links(db, docs)
         from app.services import features
@@ -165,6 +168,8 @@ async def _with_replies(videos: List["FeedVideo"]) -> List["FeedVideo"]:
         ai_on = current.get("ai_label") is True
         show_me_on = current.get("show_me") is True
         edit_on = await features.is_on(db, "post_edit")
+        from app.services import order_button
+        orders = await order_button.for_page(db, {v.id: by_id[v.id] for v in videos if v.id in by_id}) if await features.is_on(db, order_button.SWITCH) else {}
         for v in videos:
             d = by_id.get(v.id)
             if not d:
@@ -173,6 +178,7 @@ async def _with_replies(videos: List["FeedVideo"]) -> List["FeedVideo"]:
             v.reply_to = links.get(d["_id"])
             v.ai_generated = ai_on and d.get("ai_generated") is True
             v.edited = edit_on and bool(d.get("edited_at"))
+            v.order = orders.get(v.id)
             sm = d.get("show_me")
             if isinstance(sm, dict) and isinstance(sm.get("text"), str) and show_me_on:
                 v.show_me = {"text": sm["text"][:200], "asked_from": sm.get("asked_from") if isinstance(sm.get("asked_from"), str) else None,
@@ -961,6 +967,21 @@ async def _viewer_if_signed_in(token: Optional[str] = Depends(oauth2_scheme_opti
         return await get_current_user(token)
     except HTTPException:
         return None
+
+
+@router.get("/offline-pack")
+async def offline_pack_today(country: Optional[str] = Query(None, min_length=2, max_length=2),
+                             current_user: Optional[str] = Depends(_viewer_if_signed_in)):
+    """offline_pack (app 2.3.83): today's short videos to download on Wi-Fi and watch without data."""
+    from app.services import creator_push, offline_pack
+    db = get_database()
+    await creator_push.require(db, offline_pack.SWITCH)
+    if current_user and ObjectId.is_valid(current_user):
+        u = await db.users.find_one({"_id": ObjectId(current_user)}, {"localization": 1}) or {}
+        mine = (u.get("localization") or {}).get("country")
+        if isinstance(mine, str) and len(mine) == 2:
+            country = mine
+    return await offline_pack.pack(db, country)
 
 
 @router.get("/trending", response_model=List[FeedVideo])

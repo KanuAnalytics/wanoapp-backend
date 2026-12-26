@@ -40,6 +40,8 @@ class PayoutAccountIn(BaseModel):
     method: Literal["mobile_money", "pix", "bank"]
     account: str = Field(..., min_length=3, max_length=80)
     country: str = Field(..., pattern=r"^[A-Za-z]{2}$")
+    # momo_payouts: the mobile money network (momo.OPERATORS ids).
+    operator: Optional[str] = Field(None, max_length=20)
 
 
 def _oid(v: str, what: str = "ID") -> ObjectId:
@@ -108,7 +110,15 @@ async def boost(body: BoostRequest, current_user: str = Depends(get_current_acti
 async def set_payout_account(body: PayoutAccountIn, current_user: str = Depends(get_current_active_user)):
     """Where to send the creator's money: mobile money number, Pix key, or bank account."""
     return await _run(points.set_payout_account(get_database(), ObjectId(current_user), body.method,
-                                                body.account, body.country))
+                                                body.account, body.country, body.operator))
+
+
+@router.get("/momo-networks")
+async def momo_networks(country: str = Query(..., pattern=r"^[A-Za-z]{2}$"),
+                        current_user: str = Depends(get_current_active_user)):
+    """momo_payouts: the mobile money networks Wano pays to in a country."""
+    from app.services import momo
+    return {"networks": momo.operators(country)}
 
 
 @router.post("/payouts")
@@ -133,8 +143,10 @@ async def payouts_to_review(limit: int = Query(100, ge=1, le=500), admin: str = 
             others = [str(x["_id"]) async for x in db.payout_accounts.find(
                 {"method": acct.get("method"), "account": acct["account"], "_id": {"$ne": r["user_id"]}}, {"_id": 1})]
         u = users.get(r["user_id"], {})
+        from app.services import momo
         out.append({"id": str(r["_id"]), "usd": r.get("cents", 0) / 100, "requested_at": r["at"],
-                    "payout_account": acct, "shared_account_with": others,
+                    "payout_account": {**acct, "network": momo.operator_name(acct.get("country"), acct.get("operator"))},
+                    "shared_account_with": others,
                     "user": {"id": str(r["user_id"]), "username": u.get("username"),
                              "display_name": u.get("display_name"), "phone_number": u.get("phone_number"),
                              "account_active": u.get("is_active") is True}})
@@ -182,10 +194,17 @@ async def distribute_pool(month: str = Month, admin: str = Depends(require_admin
     return out
 
 
+class DecideIn(BaseModel):
+    ref: Optional[str] = Field(None, max_length=60)
+
+
 @router.post("/admin/payouts/{payout_id}/{decision}")
-async def decide(payout_id: str, decision: Literal["approve", "reject"], admin: str = Depends(require_admin)):
-    """Approve once the creator has been paid outside Wano; reject returns the points."""
-    out = await _run(points.decide_payout(get_database(), _oid(payout_id), decision == "approve", admin))
+async def decide(payout_id: str, decision: Literal["approve", "reject"], body: Optional[DecideIn] = None,
+                 admin: str = Depends(require_admin)):
+    """Approve once the creator has been paid outside Wano (with momo_payouts: the
+    mobile money transaction ID); reject returns the points."""
+    out = await _run(points.decide_payout(get_database(), _oid(payout_id), decision == "approve", admin,
+                                          (body or DecideIn()).ref))
     await admin_log.record(get_database(), admin, "payout_" + decision, {"id": payout_id, "usd": out.get("usd")})
     return out
 

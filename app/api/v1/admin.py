@@ -778,6 +778,7 @@ async def payouts(state: Literal["requested", "approved", "rejected"] = "request
                   limit: int = Query(100, ge=1, le=500), admin: str = Depends(require_admin)):
     """Payout requests by state. shared_account_with: other creators paying to the
     same number or key (often one person with several accounts)."""
+    from app.services import momo
     db = get_database()
     order = 1 if state == "requested" else -1
     rows = await db.points_payouts.find({"state": state}).sort("at", order).limit(limit).to_list(limit)
@@ -794,7 +795,8 @@ async def payouts(state: Literal["requested", "approved", "rejected"] = "request
         u = users.get(r["user_id"], {})
         out.append({"id": str(r["_id"]), "state": r.get("state"), "usd": (r.get("cents") or 0) / 100,
                     "requested_at": r.get("at"), "decided_at": r.get("decided_at"),
-                    "payout_account": acct, "shared_account_with": others,
+                    "payout_account": {**acct, "network": momo.operator_name(acct.get("country"), acct.get("operator"))},
+                    "ref": r.get("ref"), "shared_account_with": others,
                     "user": {"id": str(r["user_id"]), "username": u.get("username"),
                              "display_name": u.get("display_name"), "phone_number": u.get("phone_number"),
                              "account_active": u.get("is_active") is True}})

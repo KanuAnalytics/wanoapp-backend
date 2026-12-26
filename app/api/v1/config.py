@@ -171,7 +171,13 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 "fy_taste",
                 # Dec 2026, app 2.3.83: a live challenge pops up now and then in For You and New (and on
                 # top of Trending): about 1 in 3 pages, max 3 a day, "Not now" hides it 3 days
-                "feed_challenge")
+                "feed_challenge",
+                # Dec 2026, app 2.3.83: today's short trending videos download on Wi-Fi to watch with no data
+                "offline_pack",
+                # Dec 2026, app 2.3.83: approved businesses add "Order on WhatsApp" (item + price) to their videos
+                "order_button",
+                # Dec 2026, app 2.3.83: payouts to mobile money networks (MTN, M-Pesa, Airtel...), paid with a reference
+                "momo_payouts")
 
 
 @router.get("/features")

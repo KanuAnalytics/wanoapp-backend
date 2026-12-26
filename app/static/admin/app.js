@@ -185,6 +185,9 @@ const FEATURES = {
   challenge_live: ["Challenges that look alive (app 2.3.82)", "Challenge pages lead with video: the example (or the top entry) plays muted for a few seconds, then waits for a tap (Cloudflare bills watched minutes). \"312 joined\" with a few faces (only people 16+ with a known birthday), views on every entry, tap an entry to swipe through all of them, and a Join button that stays on screen. The list shows the same joined line. Data saver: pictures only. Needs Challenges (visual). Off: as before."],
   fy_taste: ["For You learns what each person likes (server)", "For You looks at how this person watched in the last 3 days. Creators whose posts they watch to the end move up their feed; creators they swiped away in the first seconds twice or more (and never finished) move to the back, never removed. People they follow are never pushed back. Only their own watching counts, so nobody can push or bury a creator for others. Works with every app version. Off: as before."],
   feed_challenge: ["Challenges pop up in the feeds (app 2.3.83)", "Now and then a live challenge shows up as a full-screen card between posts in For You and New, and as a strip on top of Trending: a playing clip, faces of who joined, days left, Join / See entries / Not now. About 1 in 3 pages, never in the first 4 posts, at most 3 a day per person, never twice within 3 minutes, nothing on a brand-new person's first page. 'Not now' hides that challenge for 3 days; once someone posts to it they never see its card again. Sponsored challenges only in their countries. Needs Challenges (visual). Off: no cards."],
+  offline_pack: ["Watch without data (app 2.3.83)", "On Wi-Fi the app downloads today's pack: 10 short trending videos (up to 90 s) from the person's country, from creators 16+ only. They play later with no data at all (on the bus, when the bundle is finished), from a 'Watch without data' strip on Discover and when the feed can't load. Only the newest pack is kept on the phone; a post removed or made private leaves the pack. Cloudflare makes one MP4 per video (once) and each phone downloads it on Wi-Fi, so it costs delivery minutes like watching. Off: nothing is downloaded."],
+  order_button: ["Order on WhatsApp (app 2.3.83)", "Approved business accounts add an Order button to their own video posts (from Edit post): what they sell and the price in their currency. Viewers tap Order and WhatsApp opens to the business's account phone number with the message ready. Wano never touches the money. The number is never shown in the feed, only handed out on a tap (20 a day per person). No loans, betting, crypto, fees, links or numbers in the item. At most 2 Order buttons per page of the feeds. Needs Business accounts. Off: no buttons."],
+  momo_payouts: ["Payouts to mobile money (app 2.3.83)", "Creators pick their network (MTN MoMo, M-Pesa, Airtel Money, Orange Money, Wave, OPay…) and the number must be from their country (07… becomes +256 7…). In Payouts you see the network, can download a batch per network for bulk payment, and mark each paid with the network's transaction ID; the creator gets a push and sees 'Paid · MTN · ref …'. Wano never sends money by itself. Needs Cash earnings. Off: payouts as before."],
   tv_monthly_reports: ["Monthly Wano TV reports to owners", "On the 1st of every month (09:00 Kampala) each Wano TV title's owner gets last month's numbers by email: plays, watched to the end, average time watched, where viewers stop, My list adds, all-time plays and top countries (only countries with 20+ viewers). Real plays only; one person's repeat plays in a day count once. One report per title per month, never two. Owners are set in Wano TV owner reports. Off: no reports are sent."],
   chat_look: ["Chats and profiles that feel like the big apps (app 2.3.82)", "One bubble color for your messages in private chats and groups, owner announcements in groups shown as clean post cards, shared videos without a box around them, \"N here now\" under the group name, blurred previews instead of grey \"Tap to load\" blocks, preview cards for links (made by Wano's server, with the safe-link check), and on profiles one strong Follow button, Message as an outline, \"Show me…\" moved to the menu, scrolling badges, Videos / Reposts / Liked tabs and \"New\" instead of 0 views. Off: exactly as before."],
   ui_alive: ["The app answers every touch (app 2.3.82)", "Buttons and chips dip when pressed and spring back, meaningful taps get a light buzz (throttled, so mashing a button never shakes the phone non-stop), picked chips show a tick, cards get soft depth, and the tab bar gives a small hop and a green dot. People with Reduce Motion on get no movement. Off: exactly as before."],
@@ -444,7 +447,12 @@ const RENDER = {
       el("thead", {}, el("tr", {}, el("th", { text: "Creator" }), el("th", { text: "Amount" }), el("th", { text: "Send to" }),
         el("th", { text: state === "requested" ? "Asked" : "Decided" }), state === "requested" ? el("th", { text: "" }) : null)),
       el("tbody", {}, ...rows.map((p) => payoutRow(p, state, main)))) : el("div", { class: "empty", text: state === "requested" ? "No payouts waiting." : "Nothing here yet." });
-    main.replaceChildren(...head("Payouts", "Send the money by mobile money, Pix or bank first, then press Mark as paid. Reject gives the cash back to the creator."),
+    // momo_payouts: one CSV per mobile money network, for its bulk-payment page.
+    const networks = state === "requested" ? [...new Set(rows.map((p) => (p.payout_account || {}).network).filter(Boolean))] : [];
+    const batches = networks.length ? el("div", { class: "row", style: "gap: 8px; margin: 8px 0;" },
+      el("span", { class: "small muted", text: "Download a batch:" }),
+      ...networks.map((n) => el("button", { class: "btn secondary small", text: n, onclick: () => downloadBatch(rows, n) }))) : null;
+    main.replaceChildren(...head("Payouts", "Send the money by mobile money, Pix or bank first, then press Mark as paid. Reject gives the cash back to the creator."), batches,
       tabs, el("div", { class: "card" }, body));
   },
 
@@ -2888,6 +2896,30 @@ function openCreator(q) { current = "creators"; drawNav(); RENDER.creators($("ma
 
 const METHOD = { mobile_money: "Mobile money", pix: "Pix", bank: "Bank" };
 
+// A small box asking for one line of text (no browser prompt()).
+function askText(title, hint) {
+  return new Promise((resolve) => {
+    const input = el("input", { type: "text", maxlength: 40, style: "width: 100%; margin-top: 8px;" });
+    const box = el("div", { style: "position: fixed; inset: 0; background: rgba(0,0,0,0.4); z-index: 1000;" }, el("div", { class: "card", style: "max-width: 420px; margin: 15vh auto;" },
+      el("h3", { text: title }), el("div", { class: "small muted", text: hint }), input,
+      el("div", { class: "row", style: "gap: 8px; margin-top: 12px; justify-content: flex-end;" },
+        el("button", { class: "btn secondary", text: "Cancel", onclick: () => { box.remove(); resolve(null); } }),
+        el("button", { class: "btn", text: "Save", onclick: () => { const v = input.value.trim(); if (!/^[A-Za-z0-9.\-_/]{4,40}$/.test(v)) { toast("4-40 letters or numbers", true); return; } box.remove(); resolve(v); } }))));
+    document.body.appendChild(box); input.focus();
+  });
+}
+
+// A CSV of waiting mobile money payouts for one network, for its bulk-payment page.
+function downloadBatch(rows, network) {
+  const lines = [["number", "amount_usd", "username", "payout_id"].join(",")]
+    .concat(rows.filter((p) => (p.payout_account || {}).network === network)
+      .map((p) => [p.payout_account.account, p.usd.toFixed(2), p.user.username || "", p.id].join(",")));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
+  a.download = `wano-payouts-${network.replace(/\W+/g, "-").toLowerCase()}.csv`;
+  a.click();
+}
+
 function payoutRow(p, state, main) {
   const a = p.payout_account || {};
   const warn = [];
@@ -2898,14 +2930,21 @@ function payoutRow(p, state, main) {
       el("div", { class: "small muted", text: p.user.display_name || "" }),
       ...warn.map((w) => el("div", { class: "warn", text: w }))),
     el("td", { style: "font-weight: 700;", text: money(p.usd) }),
-    el("td", {}, el("div", { text: METHOD[a.method] || a.method || "—" }), el("div", { class: "mono", text: a.account || a.account_hint || "" }),
+    el("td", {}, el("div", { text: a.network ? `${METHOD[a.method] || ""} · ${a.network}` : (METHOD[a.method] || a.method || "—") }), el("div", { class: "mono", text: a.account || a.account_hint || "" }),
       el("div", { class: "small muted", text: [a.country && a.country.toUpperCase(), a.name].filter(Boolean).join(" · ") })),
     el("td", { class: "small muted", text: when(state === "requested" ? p.requested_at : p.decided_at) }),
     state === "requested" ? el("td", { style: "text-align: right; white-space: nowrap;" },
       el("button", { class: "btn small", text: "Mark as paid", onclick: async (e) => {
         const ok = await confirmBox(`Mark ${money(p.usd)} as paid?`,
           `Only press this after you've sent ${money(p.usd)} to ${METHOD[a.method] || ""} ${a.account || ""}.${warn.length ? "\n\n" + warn.join("\n") : ""}`, "Yes, I've paid");
-        if (ok && await act(e.target, () => api("POST", `/points/admin/payouts/${p.id}/approve`), "Marked as paid")) RENDER.payouts(main);
+        if (!ok) return;
+        let body;
+        if (a.network) {
+          const ref = await askText("Transaction ID", `The ${a.network} transaction ID from the payment of ${money(p.usd)}. The creator sees it.`);
+          if (!ref) return;
+          body = { ref };
+        }
+        if (await act(e.target, () => api("POST", `/points/admin/payouts/${p.id}/approve`, body), "Marked as paid")) RENDER.payouts(main);
       }}), " ",
       el("button", { class: "btn ghost-danger small", text: "Reject", onclick: async (e) => {
         const ok = await confirmBox(`Reject this ${money(p.usd)} payout?`, "The cash goes back to the creator's balance. Nothing is sent.", "Reject", true);

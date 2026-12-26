@@ -27,7 +27,9 @@ NEEDS = {"boost": "points", "earnings": "points", "tv_play": "tv_series",
          # The livelier challenge pages sit on challenges and their visual version.
          "challenge_live": "challenge_plus",
          # Challenge cards in the feeds need challenges (and their visual version for the cover).
-         "feed_challenge": "challenge_plus"}
+         "feed_challenge": "challenge_plus",
+         # Order buttons are for approved business accounts; mobile money payouts sit on cash earnings.
+         "order_button": "business", "momo_payouts": "earnings"}
 
 _lock = asyncio.Lock()
 
