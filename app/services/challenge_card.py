@@ -41,6 +41,7 @@ TABS = ("for_you", "new", "trending")
 CHANCE = 1 / 3
 DAILY = 3
 GAP = timedelta(minutes=3)
+PREVIEW_GAP = timedelta(seconds=45)   # testers, while the switch is testers-only
 HIDE_DAYS = 3
 NEW_VIEWER = timedelta(days=1)
 FEW = 5                      # under this many joined, the card says "Be one of the first" instead of a small number
@@ -255,6 +256,22 @@ async def _joined(db, user_id: str, ch: dict) -> bool:
          "created_at": {"$gte": ch["starts_at"]}}, {"_id": 1}))
 
 
+async def _tester_preview(db, current_user: Optional[str]) -> bool:
+    """While feed_challenge is on for testers only, a tester gets the card on most pages
+    (no 1-in-3 chance, no daily limit, no first-page rule, even after posting to the
+    challenge), so the team can actually see it. 'Not now' still hides it. Once the
+    switch is on for everyone, everyone (testers too) gets the light rules."""
+    from app.services import features
+    if not current_user:
+        return False
+    try:
+        if (await features.current(db)).get(SWITCH) is True:
+            return False
+        return await features.is_tester(db, current_user)
+    except Exception:
+        return False
+
+
 def _days_left(ch: dict, now: datetime) -> int:
     return max(0, (ch["ends_at"] - now).days)
 
@@ -268,19 +285,21 @@ async def pick(db, *, key: Optional[str], current_user: Optional[str], tab: str,
     if not key or tab not in TABS:
         return None
     st = await _state(db, key, now)
+    preview = await _tester_preview(db, current_user)
     first_seen = st.get("first_seen")
     if not isinstance(first_seen, datetime):
         # Remember when we first saw this viewer; they get nothing on this first page.
         await db.challenge_cards.update_one({"_id": key}, {"$setOnInsert": {"first_seen": now}}, upsert=True)
         first_seen = now
-    if page <= 1 and now - first_seen < NEW_VIEWER:
-        return None
-    if st.get("shown", 0) >= DAILY:
-        return None
+    if not preview:
+        if page <= 1 and now - first_seen < NEW_VIEWER:
+            return None
+        if st.get("shown", 0) >= DAILY:
+            return None
     last = st.get("last_shown")
-    if isinstance(last, datetime) and now - last < GAP:
+    if isinstance(last, datetime) and now - last < (PREVIEW_GAP if preview else GAP):
         return None
-    if rng.random() >= CHANCE:
+    if not preview and rng.random() >= CHANCE:
         return None
 
     docs = await db.challenges.find({"starts_at": {"$lte": now}, "ends_at": {"$gt": now},
@@ -299,7 +318,7 @@ async def pick(db, *, key: Optional[str], current_user: Optional[str], tab: str,
         # A sponsored challenge never pops up outside its countries, whatever the sponsor switch says.
         if isinstance(ch.get("sponsor"), dict) and not svc.sponsor_visible(ch, viewer):
             continue
-        if current_user and await _joined(db, current_user, ch):
+        if current_user and not preview and await _joined(db, current_user, ch):
             continue
         cands.append(ch)
     if not cands:

@@ -329,3 +329,49 @@ async def test_everyone_badge_when_on_for_all(db):
     assert sorted(kinds.values()).count("challenge_joined") == 2 and sorted(kinds.values()).count("challenge_top3") == 3
     b = await db.user_badges.find_one({"kind": "challenge_joined"})
     assert leaderboard.label(b) == "Took part in #MyCultureDance"
+
+
+async def _testers_only(db, uid):
+    await db.config.delete_many({})
+    await db.config.insert_one({"features": {"challenges": True, "challenge_plus": True},
+                                "features_testers_only": {"feed_challenge": True}, "feature_testers": [uid]})
+    csvc.clear_info_cache()
+
+
+async def test_tester_preview_sees_card_even_after_posting(client, db, monkeypatch):
+    """While the switch is testers-only, a tester (e.g. @WanoTeam, who posted the promo)
+    gets the card: no 1-in-3, no daily limit, no first-page rule, joined or not."""
+    monkeypatch.setattr(cc.random, "random", lambda: 0.99)          # would always miss the 1-in-3
+    tester, th = await make_user(db)
+    other, oh = await make_user(db)
+    await _testers_only(db, tester)
+    cid = await _challenge(db)
+    await make_video(db, tester, hashtags=["#MyCultureDance"])      # already posted to it
+    out = await _card(client, th, page=1)
+    assert out["card"]["id"] == str(cid)
+    for _ in range(5):                                               # more than the daily 3
+        await client.post(f"{C}/{cid}/card-seen", headers=th)
+        await db.challenge_cards.update_one({"_id": f"u:{tester}"}, {"$set": {"last_shown": datetime.utcnow() - timedelta(minutes=1)}})
+    assert (await _card(client, th, page=4))["card"]["id"] == str(cid)
+    # 45 s gap between cards still applies
+    await client.post(f"{C}/{cid}/card-seen", headers=th)
+    assert (await _card(client, th, page=5)) == {"card": None}
+    # 'Not now' still hides it
+    await db.challenge_cards.update_one({"_id": f"u:{tester}"}, {"$set": {"last_shown": datetime.utcnow() - timedelta(minutes=1)}})
+    await client.post(f"{C}/{cid}/card-dismiss", headers=th)
+    assert (await _card(client, th, page=6)) == {"card": None}
+    # not a tester: the switch is off for them (404, the old behaviour)
+    r = await client.get(f"{C}/feed-card", params={"tab": "for_you", "page": 2}, headers=oh)
+    assert r.status_code == 404
+
+
+async def test_switch_on_for_everyone_testers_get_light_rules(client, db, monkeypatch):
+    monkeypatch.setattr(cc.random, "random", lambda: 0.99)
+    tester, th = await make_user(db)
+    await db.config.delete_many({})
+    await db.config.insert_one({"features": {"challenges": True, "challenge_plus": True, "feed_challenge": True},
+                                "feature_testers": [tester]})
+    csvc.clear_info_cache()
+    await _challenge(db)
+    await _old_viewer(db, f"u:{tester}")
+    assert (await _card(client, th, page=3)) == {"card": None}       # the 1-in-3 applies again
