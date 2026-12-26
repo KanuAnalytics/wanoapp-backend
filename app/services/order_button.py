@@ -40,7 +40,8 @@ CURRENCY = {"UG": "UGX", "KE": "KES", "TZ": "TZS", "RW": "RWF", "BI": "BIF", "NG
             "CG": "XAF", "SS": "SSP", "SO": "SOS", "US": "USD", "GB": "GBP", "CA": "CAD", "BR": "BRL"}
 _BLOCKED = re.compile(r"\b(?:loans?|betting|bets?|casino|odds|crypto|bitcoin|usdt|forex|invest(?:ment)?|"
                       r"fees?|deposit|registration|airtime|sex|escort|xxx|adult)\b", re.I)
-_LINK = re.compile(r"(?:https?://|www\.|\.[a-z]{2,4}/|@)", re.I)
+_LINK = re.compile(r"(?:https?://|www\.|\.[a-z]{2,4}/|@|[a-z0-9-]+\.(?:com|net|org|co|ug|ke|tz|rw|ng|gh|za|cd|io|me|"
+                   r"shop|store|online|site|link|ly|app|biz|info)\b)", re.I)
 _DIGITS = re.compile(r"\d[\d\s\-]{6,}\d")
 
 

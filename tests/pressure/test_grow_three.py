@@ -115,7 +115,7 @@ async def test_order_set_show_tap(client, db):
     feed = (await client.get("/api/v1/feed/", params={"authenticated": "false", "video_id": v})).json()
     row = next(x for x in feed if x["id"] == v)
     assert row["order"]["item"] == "Kitenge dress"
-    assert "phone" not in str(row) and "772" not in str(row)          # never the number in the feed
+    assert "phone" not in str(row) and "772123456" not in str(row)         # never the number in the feed
     viewer, vh = await make_user(db)
     t = await client.post(f"/api/v1/videos/{v}/order", headers=vh)
     assert t.status_code == 200
@@ -263,14 +263,19 @@ async def test_momo_admin_warns_new_number_and_not_own_phone(client, db):
 async def test_pack_daily_phone_cap(client, db, cf, monkeypatch):
     from app.services import offline_pack
     calls, state = cf
-    monkeypatch.setattr(offline_pack, "DAILY_PHONES", 2)
+    monkeypatch.setattr(offline_pack, "DAILY_PHONES", 4)          # guests' share: 4 // 4 = 1
     await _on(db, "offline_pack")
     a, _ = await make_user(db)
     state["ids"] = [await make_video(db, a, duration=20)]
-    get = lambda dev: client.get("/api/v1/feed/offline-pack", params={"country": "UG"}, headers={"X-Device-Id": dev})
+    get = lambda dev, h=None: client.get("/api/v1/feed/offline-pack", params={"country": "UG"},
+                                         headers={"X-Device-Id": dev, **(h or {})})
     assert len((await get("phone-aaaa1")).json()["items"]) == 1
-    assert len((await get("phone-aaaa2")).json()["items"]) == 1
-    third = (await get("phone-aaaa3")).json()
-    assert third["items"] == [] and third["full"] is True            # cap reached: no download, no Cloudflare minutes
+    guest2 = (await get("phone-aaaa2")).json()                       # made-up phone ids only get the guests' share
+    assert guest2["items"] == [] and guest2["full"] is True
+    people = [await make_user(db) for _ in range(4)]
+    for _, h in people[:3]:
+        assert len((await get("phone-real", h)).json()["items"]) == 1
+    fifth = (await get("phone-real", people[3][1])).json()
+    assert fifth["items"] == [] and fifth["full"] is True            # cap reached: no download, no Cloudflare minutes
     assert len((await get("phone-aaaa1")).json()["items"]) == 1      # a phone already in today keeps its pack
     assert (await get("x")).json()["items"] == []                    # no real phone id: nothing

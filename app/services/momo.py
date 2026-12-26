@@ -70,6 +70,8 @@ def normalize_number(country: str, raw: str) -> Optional[str]:
     keeps_zero = c in ("CI", "BJ")         # their 10-digit numbers include the leading 0
     if d.startswith(dial) and len(d) - len(dial) >= n - 1:
         national = d[len(dial):]
+        if not keeps_zero and national.startswith("0") and len(national) == n + 1:
+            national = national[1:]          # "+256 0772 123 456": people often keep the 0 after the code
     elif d.startswith("0") and not keeps_zero:
         national = d[1:]
     else:

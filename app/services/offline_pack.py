@@ -38,6 +38,8 @@ REBUILD_HOURS = 6
 # Lean (Dec 2026): at most this many phones get a pack a day, whatever Wano's size.
 # 200 phones x 8 videos x <=60 s = at most 1,600 Cloudflare minutes a day (~$1.60).
 DAILY_PHONES = 200
+GUEST_SHARE = 4            # phones not signed in get at most 1/4 of the day's packs, so made-up phone ids can't use them all
+SHORT_PACK_MINUTES = 15    # a pack with fewer than PACK_SIZE videos is still kept this long (no rebuild on every open)
 HOST = "https://videodelivery.net"
 
 
@@ -58,6 +60,7 @@ async def _candidates(db, country: Optional[str]) -> List[dict]:
         return []
     docs = {d["_id"]: d async for d in db.videos.find(
         {"_id": {"$in": ids}, "media_type": {"$ne": "photo"}, "moderation.state": {"$nin": ["held", "removed"]},
+         "is_active": True, "privacy": "public",
          "reach_limited": {"$ne": True}},
         {"creator_id": 1, "duration": 1, "remoteUrl_CF": 1, "remoteUrl": 1, "stream_uid": 1, "offline_mp4": 1,
          "offline_asked_at": 1, "urls": 1, "title": 1, "description": 1, "created_at": 1})}
@@ -119,16 +122,21 @@ def _item(d: dict) -> dict:
 
 
 async def take_daily_slot(db, viewer: Optional[str]) -> bool:
-    """True when this phone may get today's pack: it already has a slot today, or one is free."""
+    """True when this phone may get today's pack: it already has a slot today, or one is free.
+    A viewer starting "d:" (a phone id, not signed in) only gets one of the guests' share."""
     if not viewer:
         return False
     day = _now().strftime("%Y-%m-%d")
     if await db.offline_pack_phones.find_one({"_id": f"{day}:{viewer}"}, {"_id": 1}):
         return True
+    guest = viewer.startswith("d:")
+    inc = {"phones": 1, **({"guests": 1} if guest else {})}
     counter = await db.offline_pack_daily.find_one_and_update(
-        {"_id": day}, {"$inc": {"phones": 1}}, upsert=True, return_document=True)
-    if ((counter or {}).get("phones") or 0) > DAILY_PHONES:
-        await db.offline_pack_daily.update_one({"_id": day}, {"$inc": {"phones": -1, "turned_away": 1}})
+        {"_id": day}, {"$inc": inc}, upsert=True, return_document=True) or {}
+    too_many = (counter.get("phones") or 0) > DAILY_PHONES or \
+        (guest and (counter.get("guests") or 0) > max(1, DAILY_PHONES // GUEST_SHARE))
+    if too_many:
+        await db.offline_pack_daily.update_one({"_id": day}, {"$inc": {**{k: -1 for k in inc}, "turned_away": 1}})
         return False
     try:
         await db.offline_pack_phones.insert_one({"_id": f"{day}:{viewer}", "at": _now()})
@@ -142,8 +150,10 @@ async def pack(db, country: Optional[str]) -> dict:
     day = _now().strftime("%Y-%m-%d")
     key = f"{day}:{c}"
     cached = await db.offline_packs.find_one({"_id": key})
-    fresh = cached and isinstance(cached.get("built_at"), datetime) and \
-        _now() - cached["built_at"] < timedelta(hours=REBUILD_HOURS) and len(cached.get("items") or []) >= PACK_SIZE
+    age = _now() - cached["built_at"] if cached and isinstance(cached.get("built_at"), datetime) else None
+    fresh = age is not None and (
+        (age < timedelta(hours=REBUILD_HOURS) and len(cached.get("items") or []) >= PACK_SIZE)
+        or age < timedelta(minutes=SHORT_PACK_MINUTES))
     if fresh:
         # Anything removed, held or made private since the pack was built leaves it at once.
         ids = [ObjectId(i["id"]) for i in cached["items"] if ObjectId.is_valid(i.get("id", ""))]
