@@ -802,7 +802,10 @@ async def set_payout_account(db, user: ObjectId, method: str, account: str, coun
             raise PointsError(422, "That number isn't a mobile money number from the country you picked")
         extra = {"operator": operator}
     unset = {} if extra else {"operator": 1}
-    update = {"$set": {"method": method, "account": a, "country": country.lower(), "updated_at": _naive(_utcnow()), **extra}}
+    prev = await db.payout_accounts.find_one({"_id": user}, {"account": 1, "method": 1})
+    changed = {} if prev and prev.get("account") == a and prev.get("method") == method else {"changed_at": _naive(_utcnow())}
+    update = {"$set": {"method": method, "account": a, "country": country.lower(), "updated_at": _naive(_utcnow()),
+                       **extra, **changed}}
     if unset:
         update["$unset"] = unset
     await db.payout_accounts.update_one({"_id": user}, update, upsert=True)

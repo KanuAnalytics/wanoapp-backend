@@ -1027,7 +1027,8 @@ async def get_order_button(video_id: str, current_user: str = Depends(get_curren
     if not v:
         raise HTTPException(status_code=404, detail="Post not found")
     u = await db.users.find_one({"_id": ObjectId(current_user)}, {"business": 1, "localization": 1, "phone_number": 1})
-    return {"allowed": business.approved(u) and bool(order_button.phone_digits(u or {})),
+    return {"phone_hint": ("•••• " + order_button.phone_digits(u)[-4:]) if order_button.phone_digits(u or {}) else None,
+            "allowed": business.approved(u) and bool(order_button.phone_digits(u or {})),
             "approved_business": business.approved(u), "has_phone": bool(order_button.phone_digits(u or {})),
             "currency": order_button.currency_for(business.country_of(u or {})),
             "order": order_button.out(v.get("order")), "taps": int(v.get("order_taps") or 0)}
@@ -1042,16 +1043,12 @@ async def remove_order_button(video_id: str, current_user: str = Depends(get_cur
 
 
 @router.post("/{video_id}/order")
-async def tap_order(video_id: str, current_user: Optional[str] = Depends(get_optional_active_user),
-                    x_device_id: Optional[str] = Header(None, alias="X-Device-Id")):
-    """Order tapped: the WhatsApp link to the business (never shown in the feed itself)."""
+async def tap_order(video_id: str, current_user: str = Depends(get_current_active_user)):
+    """Order tapped (signed in): the WhatsApp link to the business (never shown in the feed itself)."""
     from app.services import creator_push, order_button
     db = get_database()
     await creator_push.require(db, order_button.SWITCH)
-    viewer = current_user or (f"d:{re.sub(r'[^A-Za-z0-9_-]', '', x_device_id or '')[:64]}" if x_device_id else None)
-    if not viewer or viewer == "d:":
-        raise HTTPException(status_code=400, detail="Update Wano to order")
-    return await order_button.tap(db, video_id, viewer)
+    return await order_button.tap(db, video_id, current_user)
 
 
 @router.post("/{video_id}/not-interested", status_code=status.HTTP_200_OK)

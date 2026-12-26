@@ -793,7 +793,17 @@ async def payouts(state: Literal["requested", "approved", "rejected"] = "request
             others = [str(x["_id"]) async for x in db.payout_accounts.find(
                 {"method": acct.get("method"), "account": acct["account"], "_id": {"$ne": r["user_id"]}}, {"_id": 1})]
         u = users.get(r["user_id"], {})
-        out.append({"id": str(r["_id"]), "state": r.get("state"), "usd": (r.get("cents") or 0) / 100,
+        # Pressure test: a stolen account's first move is to change where the money goes.
+        warnings = []
+        cur = await db.payout_accounts.find_one({"_id": r["user_id"]}, {"changed_at": 1, "account": 1})
+        ch = (cur or {}).get("changed_at")
+        if isinstance(ch, datetime) and datetime.utcnow() - ch < timedelta(days=7):
+            warnings.append(f"The payout number was changed {(datetime.utcnow() - ch).days} day(s) ago. Check with the creator first.")
+        if acct.get("method") == "mobile_money" and acct.get("account"):
+            phone = re.sub(r"\D", "", u.get("phone_number") or "")
+            if phone and not (phone.endswith(acct["account"][-9:]) or acct["account"].endswith(phone[-9:])):
+                warnings.append("The mobile money number isn't the account's phone number.")
+        out.append({"id": str(r["_id"]), "state": r.get("state"), "usd": (r.get("cents") or 0) / 100, "warnings": warnings,
                     "requested_at": r.get("at"), "decided_at": r.get("decided_at"),
                     "payout_account": {**acct, "network": momo.operator_name(acct.get("country"), acct.get("operator"))},
                     "ref": r.get("ref"), "shared_account_with": others,

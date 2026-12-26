@@ -10,9 +10,10 @@ services, never digital goods, so no app-store payment rules apply).
 Safety and fairness (pressure tested):
 - only approved businesses; a paused or declined business loses every button at once;
 - the number is the account's own phone number (the one checked when the business
-  applied), never typed in a caption, and it is only handed out when someone taps
-  Order (POST /videos/{id}/order), at most ORDER_TAPS_PER_DAY per viewer, never
-  shown in the feed or on any public page;
+  applied) with its country code, never typed in a caption, and it is only handed
+  out when a signed-in person taps Order (POST /videos/{id}/order), at most
+  ORDER_TAPS_PER_DAY per person, never shown in the feed or on any public page
+  (signed-in only, so nobody can farm business numbers by faking phone ids);
 - items and prices are checked: no loans, betting, crypto, "fees", links or phone
   numbers in the item; the price must be a plain amount in the country's currency;
 - at most PAGE_CAP Order buttons on a page of the feeds, so the feed never turns
@@ -70,11 +71,22 @@ def clean_item(item) -> str:
 
 
 def phone_digits(u: dict) -> Optional[str]:
+    """The account's phone as WhatsApp needs it: with the country code. A local
+    "0772 123 456" in Uganda becomes 256772123456; a number that can't be made
+    international is no number (wa.me would open the wrong person)."""
+    from app.services import momo
     p = u.get("phone_number")
-    if not isinstance(p, str):
+    if not isinstance(p, str) or not p.strip():
         return None
+    country = ((u.get("localization") or {}).get("country") or "").upper()
     d = re.sub(r"\D", "", p)
-    return d if 9 <= len(d) <= 15 else None
+    if country in momo.DIAL:
+        n = momo.normalize_number(country, p)
+        if n:
+            return n
+    if p.strip().startswith("+") and 10 <= len(d) <= 15:
+        return d
+    return None
 
 
 async def _owner_business(db, video_id: str, me_id: str):
@@ -129,7 +141,7 @@ async def for_page(db, docs: Dict[str, dict]) -> Dict[str, dict]:
         return {}
     creators = {d.get("creator_id") for d in with_order.values()}
     ok = {u["_id"] async for u in db.users.find({"_id": {"$in": list(creators)}, "is_active": {"$ne": False}},
-                                                {"business": 1, "phone_number": 1})
+                                                {"business": 1, "phone_number": 1, "localization": 1})
           if business.approved(u) and phone_digits(u)}
     shown, per_creator = {}, set()
     for vid, d in with_order.items():
@@ -154,7 +166,7 @@ async def tap(db, video_id: str, viewer: str) -> dict:
     if not v or not isinstance(v.get("order"), dict):
         raise HTTPException(404, "This post has no Order button")
     u = await db.users.find_one({"_id": v["creator_id"], "is_active": {"$ne": False}},
-                                {"business": 1, "phone_number": 1, "blocked_users": 1})
+                                {"business": 1, "phone_number": 1, "blocked_users": 1, "localization": 1})
     digits = phone_digits(u or {})
     if not business.approved(u) or not digits:
         raise HTTPException(404, "This post has no Order button")

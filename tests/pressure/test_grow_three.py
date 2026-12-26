@@ -92,8 +92,8 @@ async def test_pack_not_ready_yet_is_left_out(client, db, cf, monkeypatch):
 
 # ---------------------------------------------------------------- order_button
 
-async def _business(db, **extra):
-    return await make_user(db, phone_number="+256 772 123 456", localization={"country": "UG"},
+async def _business(db, phone="+256 772 123 456", **extra):
+    return await make_user(db, phone_number=phone, localization={"country": "UG"},
                            business={"state": "approved", "name": "Kitenge House", "category": "fashion"}, **extra)
 
 
@@ -221,3 +221,40 @@ async def test_momo_off_keeps_old_rules(client, db):
     r = await client.put("/api/v1/points/payout-account", headers=h,
                          json={"method": "mobile_money", "account": "+256 700 000 001", "country": "UG"})
     assert r.status_code == 200 and "operator" not in r.json()
+
+
+async def test_order_needs_sign_in_and_local_numbers_become_international(client, db):
+    await _on(db, "business", "order_button")
+    b, bh = await _business(db, phone="0772 123 456")
+    v = await make_video(db, b)
+    await client.put(f"/api/v1/videos/{v}/order-button", headers=bh, json={"item": "Dress", "price": 9000})
+    r = await client.post(f"/api/v1/videos/{v}/order", params={"authenticated": "false"}, headers={"X-Device-Id": "fake-device-1234"})
+    assert r.status_code == 401                                   # nobody farms numbers with fake phone ids
+    _, vh = await make_user(db)
+    assert (await client.post(f"/api/v1/videos/{v}/order", headers=vh)).json()["url"].startswith("https://wa.me/256772123456?")
+    # a number that can't be made international: no button at all (it would open the wrong person)
+    bad, bah = await _business(db, phone="12345")
+    bv = await make_video(db, bad)
+    assert (await client.put(f"/api/v1/videos/{bv}/order-button", headers=bah, json={"item": "Dress", "price": 9})).status_code == 400
+
+
+async def test_momo_admin_warns_new_number_and_not_own_phone(client, db):
+    from app.services import points
+    await _on(db, "points", "earnings", "momo_payouts")
+    _, ah = await make_user(db, user_type="admin")
+    a, h = await make_user(db, phone_number="+256772000111")
+    await points._credit_cash(db, ObjectId(a), 2500)
+    await client.put("/api/v1/points/payout-account", headers=h,
+                     json={"method": "mobile_money", "account": "0701 999 888", "country": "UG", "operator": "airtel"})
+    await client.post("/api/v1/points/payouts", headers=h)
+    w = (await client.get("/api/v1/admin/payouts", headers=ah)).json()[0]["warnings"]
+    assert any("changed 0 day" in x for x in w) and any("isn't the account's phone" in x for x in w)
+    # an old, own number: no warnings
+    b, bh = await make_user(db, phone_number="+256772000222")
+    await points._credit_cash(db, ObjectId(b), 2500)
+    await client.put("/api/v1/points/payout-account", headers=bh,
+                     json={"method": "mobile_money", "account": "0772 000 222", "country": "UG", "operator": "mtn"})
+    await db.payout_accounts.update_one({"_id": ObjectId(b)}, {"$set": {"changed_at": datetime.utcnow() - timedelta(days=30)}})
+    await client.post("/api/v1/points/payouts", headers=bh)
+    rows = (await client.get("/api/v1/admin/payouts", headers=ah)).json()
+    assert next(r for r in rows if r["user"]["id"] == b)["warnings"] == []

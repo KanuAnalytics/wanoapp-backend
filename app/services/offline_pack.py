@@ -11,8 +11,12 @@ runs out). This picks the pack and asks Cloudflare Stream for MP4 copies.
 - One pack per country per day, rebuilt at most every REBUILD_HOURS. Cloudflare
   makes each MP4 once (POST /stream/{uid}/downloads); a video that isn't ready
   yet simply isn't in the pack until it is.
-- The app downloads only on Wi-Fi and keeps only the newest pack (old files are
-  deleted), so it never eats mobile data or fills the phone.
+- The app downloads only on Wi-Fi, only for people who turned "Save videos for no
+  data" on, and keeps only the newest pack (old files are deleted), so it never
+  eats mobile data or fills the phone.
+- Cost (pressure test): every MP4 a phone downloads is Cloudflare delivery minutes,
+  watched or not. So it is opt-in, the pack is small (8 videos, at most 60 s), and
+  a phone only takes a new pack when the last one was actually watched.
 """
 
 import asyncio
@@ -25,8 +29,8 @@ from bson import ObjectId
 logger = logging.getLogger(__name__)
 
 SWITCH = "offline_pack"
-PACK_SIZE = 10
-MAX_SECONDS = 90
+PACK_SIZE = 8
+MAX_SECONDS = 60
 CANDIDATES = 40
 ASK_PER_BUILD = 12
 CHECK_PER_BUILD = 12
