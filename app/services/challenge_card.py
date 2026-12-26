@@ -297,7 +297,8 @@ async def pick(db, *, key: Optional[str], current_user: Optional[str], tab: str,
         if st.get("shown", 0) >= DAILY:
             return None
     last = st.get("last_shown")
-    if isinstance(last, datetime) and now - last < (PREVIEW_GAP if preview else GAP):
+    # The gap keeps cards from interrupting scrolling; the strip on Trending interrupts nothing.
+    if tab != "trending" and isinstance(last, datetime) and now - last < (PREVIEW_GAP if preview else GAP):
         return None
     if not preview and rng.random() >= CHANCE:
         return None

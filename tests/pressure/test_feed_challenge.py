@@ -383,3 +383,13 @@ def test_display_tag_takes_capitals_from_the_description():
     assert csvc.display_tag(ch) == "MyCultureDance"
     assert csvc.display_tag({"hashtag": "foodfromhome", "title": "x", "description": "no tag here"}) == "foodfromhome"
     assert csvc.display_tag({"hashtag": "dance", "title": "x", "description": "#dancehall vibes #Dance"}) == "Dance"
+
+
+async def test_trending_strip_ignores_the_gap_between_feed_cards(client, db):
+    """Seeing a card in New must not hide the strip on Trending a minute later."""
+    await _on(db)
+    cid = await _challenge(db)
+    await _old_viewer(db, "d:device-abc-123")
+    await client.post(f"{C}/{cid}/card-seen", headers=DEV, params={"authenticated": "false"})
+    assert (await _card(client, tab="for_you", page=3)) == {"card": None}      # 3-minute gap
+    assert (await _card(client, tab="trending", page=1))["card"]["id"] == str(cid)
