@@ -175,6 +175,9 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 # Dec 2026, app 2.3.83: more kinds of feed card made on the Admin page (Wano TV title,
                 # announcement, sponsor), sharing the challenge cards' place and limits
                 "feed_cards",
+                # Dec 2026, app 2.3.84: the app says once which store it came from (Google Play, Palm Store,
+                # App Store) so Admin can count what each store brings (counts only)
+                "install_source",
                 # Dec 2026, app 2.3.83: today's short trending videos download on Wi-Fi to watch with no data
                 "offline_pack",
                 # Dec 2026, app 2.3.83: approved businesses add "Order on WhatsApp" (item + price) to their videos
