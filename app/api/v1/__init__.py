@@ -30,6 +30,7 @@ from app.api.v1.points import router as points_router
 from app.api.v1.challenges import router as challenges_router
 from app.api.v1.feed_cards import router as feed_cards_router
 from app.api.v1.install_source import router as install_source_router
+from app.api.v1.language_hop import router as language_hop_router
 from app.api.v1.admin import router as admin_router
 from app.api.v1.hashtags import router as hashtags_router
 from app.api.v1.milestones import router as milestones_router
@@ -98,6 +99,7 @@ api_router.include_router(points_router, prefix="/points", tags=["points"])
 api_router.include_router(challenges_router, prefix="/challenges", tags=["challenges"])
 api_router.include_router(feed_cards_router, prefix="/feed-cards", tags=["feed-cards"])
 api_router.include_router(install_source_router, prefix="/install-source", tags=["install-source"])
+api_router.include_router(language_hop_router, prefix="/language-hop", tags=["language-hop"])
 from app.api.v1.admin_site import router as admin_site_router  # noqa: E402
 api_router.include_router(admin_site_router, prefix="/admin/site", tags=["admin"])
 from app.api.v1.admin_tv import router as admin_tv_router  # noqa: E402

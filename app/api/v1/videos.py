@@ -162,6 +162,8 @@ class VideoPost(BaseModel):
     # bring_in (Dec 2026): a video first posted on another app ("tiktok", "instagram"...), and when.
     brought_in: Optional[str] = Field(None, max_length=12)
     first_posted: Optional[str] = Field(None, max_length=10)
+    # language_hop (app 2.3.84): the language spoken in the post, a code from GET /language-hop/languages.
+    spoken: Optional[str] = Field(None, max_length=8)
 
 class StitchClip(BaseModel):
     url: str
@@ -344,6 +346,9 @@ async def post_video(
         from app.services import bring_in
         bring_extra = await bring_in.prepare(get_database(), current_user, input.brought_in, input.first_posted)
 
+        from app.services import language_hop
+        spoken_extra = await language_hop.prepare(get_database(), input.spoken)
+
         from app.services import post_writing
         writing_extra = await post_writing.prepare(
             get_database(), current_user, media_type=input.media_type, images=input.images, title=input.title,
@@ -403,7 +408,7 @@ async def post_video(
             scheduled_at=scheduled_at,
             scheduled_timezone=scheduled_timezone,
             spread=spread_at is not None,
-            extra={**(writing_extra or {}), **bring_extra},
+            extra={**(writing_extra or {}), **bring_extra, **spoken_extra},
         )
         from app.services import paid_creators
         await paid_creators.after_post(get_database(), current_user, spread_at)

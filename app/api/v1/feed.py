@@ -209,6 +209,7 @@ async def get_feed(
     challenge_id: Optional[str] = Query(None, max_length=40),
     challenge_start: Optional[str] = Query(None, max_length=40),
     country: Optional[str] = Query(None, max_length=2),
+    language: Optional[str] = Query(None, max_length=8),
 ):
     """Get personalized video feed, videos from a specific user, or saved videos.
 
@@ -411,6 +412,13 @@ async def get_feed(
                 else:
                     match_conditions["$and"] = list(match_conditions.get("$and") or []) + [
                         {"creator_id": {"$nin": unknown}}]
+
+        if language is not None and not user_id:
+            # "language_hop" (app 2.3.84): the newest posts in one spoken language.
+            from app.services import creator_push, language_hop
+            await creator_push.require(db, language_hop.SWITCH)
+            code = language_hop.clean(language)
+            match_conditions["$and"] = list(match_conditions.get("$and") or []) + [language_hop.match(code)]
 
         # sorted_by lands straight in $sort, so an unrecognised field name means an
         # unindexed in-memory sort (capped at 32MB). Fall back to created_at instead.

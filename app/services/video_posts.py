@@ -215,7 +215,7 @@ async def create_video_post(
 
     if extra:
         # Posts: writing (app/services/post_writing.py): only its own fields.
-        video_doc.update({k: v for k, v in extra.items() if k in ("writing", "political", "brought_in", "first_posted")})
+        video_doc.update({k: v for k, v in extra.items() if k in ("writing", "political", "brought_in", "first_posted", "spoken")})
 
     result = await db.videos.insert_one(video_doc)
 
