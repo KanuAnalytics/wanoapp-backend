@@ -181,6 +181,8 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 # Jan 2027, app 2.3.84: feeds by spoken language (Luganda, Swahili, Yoruba...) and an
                 # optional "language spoken" pick when posting
                 "language_hop",
+                # Jan 2027, app 2.3.84: menus and buttons in Kiswahili (more interface languages later)
+                "app_language",
                 # Dec 2026, app 2.3.83: today's short trending videos download on Wi-Fi to watch with no data
                 "offline_pack",
                 # Dec 2026, app 2.3.83: approved businesses add "Order on WhatsApp" (item + price) to their videos
