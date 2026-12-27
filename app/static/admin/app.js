@@ -2203,6 +2203,9 @@ const RENDER = {
         image = d.image; toast("Picture ready");
       } catch (e) { toast(e.message, true); }
     });
+    const noteNames = el("input", { type: "text", maxlength: 400, placeholder: "blaze, dan256, fikchemical (usernames)" });
+    const noteTitle = el("input", { type: "text", maxlength: 80, placeholder: "Title" });
+    const noteBody = el("textarea", { rows: 4, maxlength: 600, placeholder: "Your note. Never promise money." });
     main.replaceChildren(...head("Wano Team", (r.account ? "" : "No account has the Wano Team badge yet (Staff page). ") + "Posts appear in the official thread (app 2.3.60). They're never pushed. Account notices to one person are sent automatically."),
       el("div", { class: "two" },
         el("div", { class: "card" }, el("h3", { text: "Post" }), kind, title, body, file, alt,
@@ -2211,6 +2214,15 @@ const RENDER = {
             if (!(await confirmBox("Post as Wano Team?", title.value, "Post"))) return;
             if (await act(e.target, () => api("POST", "/team/posts", { title: title.value.trim(), body: body.value.trim(), kind: kind.value,
               image, alt: alt.value.trim() || null, audience: { teens: !adults.checked } }), "Posted")) RENDER.team(main); } })),
+        el("div", { class: "card" }, el("h3", { text: "Note to named people" }),
+          el("div", { class: "small muted", text: "Up to 10 usernames. It lands in their Wano Team thread as a note to them only (older apps: a message from Wano Team). The same note is never sent twice to the same person." }),
+          noteNames, noteTitle, noteBody,
+          el("button", { class: "btn", text: "Send note", onclick: async (e) => {
+            const usernames = noteNames.value.split(/[\s,]+/).map((t) => t.replace(/^@/, "").trim()).filter(Boolean);
+            if (!(await confirmBox(`Send to ${usernames.length} ${usernames.length === 1 ? "person" : "people"}?`, noteTitle.value, "Send"))) return;
+            const res = await act(e.target, () => api("POST", "/team/notes", { usernames, title: noteTitle.value.trim(), body: noteBody.value.trim() }), "Sent");
+            if (res) toast(`Sent: ${res.sent.length}` + (res.already_sent.length ? `, already had it: ${res.already_sent.join(", ")}` : "") + (res.not_found.length ? `, not found: ${res.not_found.join(", ")}` : ""), !!res.not_found.length);
+          } })),
         el("div", { class: "card" }, el("h3", { text: "Posted" }), r.items.length ? el("table", {}, el("tbody", {}, ...r.items.map((p) => el("tr", {},
           el("td", {}, el("div", { style: "font-weight: 600;", text: p.title }), el("div", { class: "small muted", text: p.body }), el("div", { class: "small muted", text: when(p.at) })),
           el("td", {}, el("button", { class: "btn small ghost-danger", text: "Remove", onclick: async (e) => { if (await act(e.target, () => api("DELETE", `/team/posts/${p.id}`), "Removed")) RENDER.team(main); } })))))) : el("div", { class: "empty", text: "Nothing posted yet." }))));

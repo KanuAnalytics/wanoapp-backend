@@ -1,7 +1,7 @@
 """The Wano Team thread (app/services/team.py, "wano_team" switch) and the
 shared attention limit (app/services/attention.py, "attention_cap")."""
 
-from typing import Any, Dict, Literal, Optional
+from typing import List, Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
@@ -68,6 +68,21 @@ async def posts(s=Depends(staff_svc.need("admin"))):
 @router.delete("/posts/{pid}")
 async def remove(pid: str, s=Depends(staff_svc.need("owner"))):
     return await team.remove_post(await _db(), s, pid[:40])
+
+
+class NoteIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    usernames: List[str] = Field(..., max_length=20)
+    title: str = Field(..., max_length=200)
+    body: str = Field(..., max_length=2000)
+
+
+@router.post("/notes")
+async def note(body: NoteIn, s=Depends(staff_svc.need("owner"))):
+    """Only owners send a note as Wano Team to a few named people."""
+    db = await _db()
+    await team.require_on(db)
+    return await team.note_people(db, s, body.usernames, body.title, body.body)
 
 
 class TakeIn(BaseModel):

@@ -164,6 +164,47 @@ async def notify(db, user_id, kind: str, title: str, text: str, ref: Optional[st
         return False
 
 
+MAX_NOTE_PEOPLE = 10
+
+
+async def note_people(db, staff, usernames: List[str], title: str, text: str) -> dict:
+    """An owner's note to a few named people (up to MAX_NOTE_PEOPLE), as account
+    notices in their Wano Team thread. Same note twice to the same person is stored
+    once (a double click or a retry can't spam). No money promises."""
+    import re
+    from app.services.messages import clean_text
+    title = clean_text(title)[:80]
+    text = clean_text(text)[:600]
+    if not title or not text:
+        raise HTTPException(400, "Write a title and a message")
+    if money_promise(f"{title} {text}"):
+        raise HTTPException(400, "Cash payouts are locked: no notes about earning money")
+    names = []
+    for u in usernames or []:
+        n = str(u or "").strip().lstrip("@")
+        if n and re.fullmatch(r"[A-Za-z0-9_.']{1,40}", n) and n.lower() not in [x.lower() for x in names]:
+            names.append(n)
+    if not names:
+        raise HTTPException(400, "Add at least one username")
+    if len(names) > MAX_NOTE_PEOPLE:
+        raise HTTPException(400, f"Up to {MAX_NOTE_PEOPLE} people at a time")
+    ref = "note-" + hashlib.sha1(f"{title}\n{text}".encode()).hexdigest()[:12]
+    sent, again, missing = [], [], []
+    for n in names:
+        u = await db.users.find_one({"username": {"$regex": "^" + re.escape(n) + "$", "$options": "i"},
+                                     "is_active": {"$ne": False}}, {"username": 1})
+        if not u:
+            missing.append(n)
+            continue
+        if await notify(db, u["_id"], "account", title, text, ref=ref):
+            sent.append(u.get("username") or n)
+        else:
+            again.append(u.get("username") or n)
+    from app.services import admin_log
+    await admin_log.record(db, staff.id, "team_note", {"title": title, "sent": sent, "again": again, "missing": missing})
+    return {"sent": sent, "already_sent": again, "not_found": missing}
+
+
 async def _old_app_route(db, uid: ObjectId, doc: dict) -> None:
     """Reach apps without the thread screen (before 2.3.60)."""
     from app.services import home_ground
