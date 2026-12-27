@@ -44,26 +44,67 @@ CACHE_SECONDS = 600
 # code, name shown in the app, words that mean this language in a hashtag or a
 # writing post's language name (lowercase, no #).
 LANGUAGES = [
+    # East Africa
     ("sw", "Swahili", ["swahili", "kiswahili"]),
     ("lg", "Luganda", ["luganda"]),
+    ("nyn", "Runyankole", ["runyankole", "runyankore"]),
+    ("xog", "Lusoga", ["lusoga"]),
+    ("teo", "Ateso", ["ateso"]),
+    ("ach", "Acholi", ["acholi"]),
+    ("ki", "Kikuyu", ["kikuyu", "gikuyu"]),
+    ("luo", "Dholuo", ["dholuo"]),
+    ("rw", "Kinyarwanda", ["kinyarwanda"]),
+    ("rn", "Kirundi", ["kirundi"]),
+    ("so", "Somali", ["somali"]),
+    ("am", "Amharic", ["amharic"]),
+    ("om", "Oromo", ["oromo", "afaanoromoo"]),
+    ("ti", "Tigrinya", ["tigrinya"]),
+    # West Africa
+    ("pcm", "Pidgin", ["pidgin", "naijapidgin"]),
     ("yo", "Yoruba", ["yoruba"]),
     ("ha", "Hausa", ["hausa"]),
     ("ig", "Igbo", ["igbo"]),
-    ("pcm", "Pidgin", ["pidgin", "naijapidgin"]),
     ("tw", "Twi", ["twi", "akan"]),
-    ("am", "Amharic", ["amharic"]),
+    ("ee", "Ewe", ["ewe"]),
+    ("ff", "Fula", ["fula", "fulani", "fulfulde", "pulaar"]),
+    ("wo", "Wolof", ["wolof"]),
+    ("bm", "Bambara", ["bambara"]),
+    # Central and Southern Africa
+    ("ln", "Lingala", ["lingala"]),
+    ("kg", "Kikongo", ["kikongo"]),
     ("zu", "Zulu", ["zulu", "isizulu"]),
     ("xh", "Xhosa", ["xhosa", "isixhosa"]),
-    ("ln", "Lingala", ["lingala"]),
-    ("rw", "Kinyarwanda", ["kinyarwanda"]),
-    ("so", "Somali", ["somali"]),
+    ("af", "Afrikaans", ["afrikaans"]),
+    ("st", "Sesotho", ["sesotho"]),
+    ("tn", "Setswana", ["setswana"]),
+    ("sn", "Shona", ["shona"]),
+    ("ny", "Chichewa", ["chichewa", "nyanja"]),
+    ("mg", "Malagasy", ["malagasy"]),
+    # North Africa
+    ("ar", "Arabic", ["arabic"]),
+    ("ber", "Tamazight", ["tamazight", "amazigh"]),
+    # The diaspora and beyond
     ("fr", "French", ["french", "francais", "français"]),
     ("pt", "Portuguese", ["portuguese", "portugues", "português"]),
     ("es", "Spanish", ["spanish", "espanol", "español"]),
-    ("ar", "Arabic", ["arabic"]),
     ("jam", "Patois", ["patois", "patwa"]),
+    ("ht", "Haitian Creole", ["kreyol", "kreyòl"]),
     ("en", "English", []),
 ]
+# The languages people in a country most likely speak, offered first when posting
+# (the rest follow), so a first-timer finds theirs without scrolling 40 names.
+COUNTRY_FIRST: Dict[str, List[str]] = {
+    "UG": ["lg", "sw", "nyn", "xog", "teo", "ach", "en"], "KE": ["sw", "ki", "luo", "so", "en"],
+    "TZ": ["sw", "en"], "RW": ["rw", "sw", "fr", "en"], "BI": ["rn", "fr", "sw"], "SO": ["so", "ar"],
+    "ET": ["am", "om", "ti"], "ER": ["ti", "ar"], "SS": ["ar", "en"],
+    "NG": ["pcm", "yo", "ha", "ig", "en"], "GH": ["tw", "ee", "en"], "SN": ["wo", "ff", "fr"],
+    "ML": ["bm", "ff", "fr"], "CM": ["fr", "en", "pcm", "ff"], "CI": ["fr"],
+    "CD": ["ln", "sw", "kg", "fr"], "CG": ["ln", "kg", "fr"],
+    "ZA": ["zu", "xh", "af", "st", "tn", "en"], "ZW": ["sn", "en"], "MW": ["ny", "en"], "ZM": ["ny", "en"],
+    "BW": ["tn", "en"], "LS": ["st", "en"], "MG": ["mg", "fr"],
+    "MA": ["ar", "ber", "fr"], "DZ": ["ar", "ber", "fr"], "EG": ["ar"],
+    "JM": ["jam", "en"], "HT": ["ht", "fr"], "BR": ["pt"], "CO": ["es"],
+}
 NAMES: Dict[str, str] = {c: n for c, n, _ in LANGUAGES}
 WORDS: Dict[str, List[str]] = {c: w for c, _, w in LANGUAGES}
 NO_FEED = {"en"}
@@ -78,8 +119,11 @@ def clean(code) -> str:
     return c
 
 
-def choices() -> List[dict]:
-    return [{"code": c, "name": n} for c, n, _ in LANGUAGES]
+def choices(country: Optional[str] = None) -> List[dict]:
+    """Every language, the viewer's country's languages first."""
+    first = COUNTRY_FIRST.get(str(country or "").upper(), [])
+    order = first + [c for c, _, _ in LANGUAGES if c not in first]
+    return [{"code": c, "name": NAMES[c], "local": c in first} for c in order]
 
 
 def _exact(words: List[str]) -> list:

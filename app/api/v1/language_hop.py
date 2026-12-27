@@ -3,15 +3,29 @@
 
 from typing import Optional
 
+from bson import ObjectId
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
-from app.api.deps import get_current_active_user
+from fastapi import HTTPException
+
+from app.api.deps import get_current_active_user, get_current_user, oauth2_scheme_optional
 from app.core.database import get_database
 from app.services import creator_push
 from app.services import language_hop as svc
 
 router = APIRouter()
+
+
+async def _viewer(token: Optional[str] = Depends(oauth2_scheme_optional)) -> Optional[str]:
+    """The signed-in viewer, or None (signed out or a bad token): only used to order the list."""
+    if not token:
+        return None
+    try:
+        return await get_current_user(token)
+    except HTTPException:
+        return None
 
 
 class SpokenIn(BaseModel):
@@ -20,11 +34,16 @@ class SpokenIn(BaseModel):
 
 
 @router.get("/languages")
-async def languages():
-    """Every language a creator can pick when posting."""
+async def languages(me: Optional[str] = Depends(_viewer)):
+    """Every language a creator can pick when posting, their country's first."""
     db = get_database()
     await creator_push.require(db, svc.SWITCH)
-    return {"languages": svc.choices()}
+    country = None
+    if me and ObjectId.is_valid(str(me)):
+        u = await db.users.find_one({"_id": ObjectId(str(me))}, {"localization.country": 1}) or {}
+        loc = u.get("localization") if isinstance(u.get("localization"), dict) else {}
+        country = loc.get("country") if isinstance(loc.get("country"), str) else None
+    return {"languages": svc.choices(country)}
 
 
 @router.get("/feeds")

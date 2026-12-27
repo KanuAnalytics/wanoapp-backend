@@ -73,7 +73,17 @@ async def test_post_with_spoken_language_and_bad_codes(client, db):
         r = await client.post(POST, headers=h, json=_photo(spoken=bad))
         assert r.status_code == 400, (bad, r.text)
     langs = (await client.get(f"{L}/languages")).json()["languages"]
-    assert {"code": "lg", "name": "Luganda"} in langs and {"code": "en", "name": "English"} in langs
+    names = {x["code"]: x["name"] for x in langs}
+    assert names["lg"] == "Luganda" and names["en"] == "English"
+    # The big African languages are all there.
+    for code in ("sw", "yo", "ha", "ig", "am", "om", "zu", "xh", "sn", "ff", "wo", "ln", "rw", "so", "tw", "ber"):
+        assert code in names, code
+    assert len(langs) == len(set(names)) == len(svc.LANGUAGES)
+    # A Ugandan account sees Uganda's languages first; signed out, the plain order.
+    signed_in = (await client.get(f"{L}/languages", headers=h)).json()["languages"]
+    assert [x["code"] for x in signed_in[:6]] == ["lg", "sw", "nyn", "xog", "teo", "ach"]
+    assert all(x["local"] for x in signed_in[:7]) and not signed_in[7]["local"]
+    assert langs[0]["code"] == "sw" and not any(x["local"] for x in langs)
 
 
 async def test_only_the_creator_sets_it_and_only_three_times(client, db):
