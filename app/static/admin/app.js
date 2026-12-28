@@ -133,7 +133,7 @@ $("logout").addEventListener("click", () => logout());
 
 const PAGES = [
   ["overview", "Overview"], ["payouts", "Payouts"], ["pool", "Cash pool"], ["creators", "Creators"], ["paidcreators", "Paid creators"], ["political", "Political posts"],
-  ["kampala", "Kampala growth"], ["whatsapp", "WhatsApp"], ["moderation", "Reported posts"], ["messagereports", "Reported messages"], ["quickreports", "Reported quick posts"], ["commentreports", "Reported comments"], ["safety", "Safety record"], ["mod", "Moderation"], ["staff", "Staff"], ["team", "Wano Team"], ["whatsnew", "What's new"], ["groups", "Groups"], ["hirejobs", "Hire jobs"], ["business", "Business & Promote"], ["bringin", "Creators coming over"], ["challenges", "Challenges"], ["feedcards", "Feed cards"], ["stores", "Installs by store"], ["picks", "Wano Picks"], ["studio", "Studio"], ["music", "Music library"], ["cities", "Cities"], ["categories", "Categories"], ["films", "Film submissions"], ["tvtitles", "Wano TV titles"], ["tvnumbers", "Wano TV numbers"], ["tvstrip", "Wano TV strip"], ["tvreports", "Wano TV owner reports"], ["siteenq", "Website enquiries"], ["sitemail", "Mailing list"], ["sitedel", "Account deletion"], ["flyers", "Local flyers"], ["places", "Places"], ["failedups", "Failed uploads"], ["switches", "Feature switches"], ["updates", "Force update"], ["speed", "Speed"], ["storage", "Video storage"], ["log", "Activity log"],
+  ["kampala", "Kampala growth"], ["whatsapp", "WhatsApp"], ["moderation", "Reported posts"], ["messagereports", "Reported messages"], ["quickreports", "Reported quick posts"], ["commentreports", "Reported comments"], ["safety", "Safety record"], ["mod", "Moderation"], ["staff", "Staff"], ["team", "Wano Team"], ["whatsnew", "What's new"], ["groups", "Groups"], ["hirejobs", "Hire jobs"], ["business", "Business & Promote"], ["bringin", "Creators coming over"], ["challenges", "Challenges"], ["feedcards", "Feed cards"], ["stores", "Installs by store"], ["picks", "Wano Picks"], ["studio", "Studio"], ["music", "Music library"], ["cities", "Cities"], ["categories", "Categories"], ["films", "Film submissions"], ["tvtitles", "Wano TV titles"], ["tvnumbers", "Wano TV numbers"], ["tvstrip", "Wano TV strip"], ["tvreports", "Wano TV owner reports"], ["siteenq", "Website enquiries"], ["sitemail", "Mailing list"], ["sitedel", "Account deletion"], ["flyers", "Local flyers"], ["places", "Places"], ["failedups", "Failed uploads"], ["switches", "Feature switches"], ["updates", "Force update"], ["speed", "Speed"], ["foryou", "For You report"], ["storage", "Video storage"], ["log", "Activity log"],
 ];
 let current = "overview";
 const counts = {};
@@ -2355,6 +2355,37 @@ const RENDER = {
           el("tbody", {}, ...pv.rows.map((r) => el("tr", {}, el("td", { text: r.version }), el("td", { text: MET[r.metric] || r.metric }),
             el("td", { text: num(r.count) }), el("td", { text: s(r.p50) }), el("td", { text: s(r.p90) })))))
           : el("div", { class: "empty", text: "No timings by version yet." })));
+  },
+
+  // The For You A/B report (GET /api/v1/metrics/for-you), readable here
+  // instead of only as raw data: each variant, then where its posts came from.
+  async foryou(main, days = 7) {
+    const r = await api("GET", `/metrics/for-you?days=${days}`);
+    const pct = (x) => (x === null || x === undefined ? "–" : `${(x * 100).toFixed(1)}%`);
+    const COLS = ["Shown", "Watched", "Share watched", "Finished (90%+)", "Skipped (<20%)"];
+    const cells = (x) => [el("td", { text: num(x.impressions) }), el("td", { text: pct(x.watch_rate) }),
+      el("td", { text: pct(x.avg_portion) }), el("td", { text: pct(x.completion_rate) }), el("td", { text: pct(x.skip_rate) })];
+    const variants = Object.entries(r.variants || {}).sort((a, b) => b[1].impressions - a[1].impressions);
+    const pick = el("div", { class: "row" }, ...[7, 14, 30].map((d) => el("button", {
+      class: "btn small " + (d === days ? "" : "secondary"), text: `Last ${d} days`, onclick: () => RENDER.foryou(main, d) })));
+    const top = variants.length ? el("table", {}, el("thead", {}, el("tr", {}, el("th", { text: "Variant" }), ...COLS.map((h) => el("th", { text: h })))),
+      el("tbody", {}, ...variants.map(([k, v]) => el("tr", {}, el("td", { text: k }), ...cells(v)))))
+      : el("div", { class: "empty", text: "No For You impressions in this period." });
+    // The gap between the two biggest variants, in points: what the test is about.
+    let gap = null;
+    if (variants.length >= 2) {
+      const [[ka, a], [kb, b]] = variants;
+      const d = (f) => ((a[f] - b[f]) * 100).toFixed(1);
+      gap = el("p", { class: "small muted", text: `${ka} vs ${kb}: watched ${d("watch_rate")} pts, share watched ${d("avg_portion")} pts, finished ${d("completion_rate")} pts, skipped ${d("skip_rate")} pts (lower skip is better).` });
+    }
+    const per = variants.map(([k, v]) => {
+      const rows = Object.entries(v.by_source || {}).sort((a, b) => b[1].impressions - a[1].impressions);
+      return el("div", { class: "card" }, el("h3", { text: `${k}: where the posts came from` }),
+        el("table", {}, el("thead", {}, el("tr", {}, el("th", { text: "Source" }), ...COLS.map((h) => el("th", { text: h })))),
+          el("tbody", {}, ...rows.map(([src, x]) => el("tr", {}, el("td", { text: src }), ...cells(x))))));
+    });
+    main.replaceChildren(...head("For You report", `How people watched For You over the last ${days} days, per test variant and per source. \"Watched\" = shown and played; the other rates are out of the watched ones.`),
+      pick, el("div", { class: "card" }, el("h3", { text: "By variant" }), top, gap), ...per);
   },
 
   async groups(main) {
