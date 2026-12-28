@@ -47,3 +47,12 @@ async def test_report_only_for_admins_and_has_what_the_page_shows(client, db):
     assert mix["impressions"] == 4 and mix["watch_rate"] == 0.75
     assert control["watch_rate"] == 0.5
     assert "personal" in mix["by_source"]
+
+
+async def test_mix_goes_to_everyone_and_the_report_says_so(client, db):
+    from app.services import for_you
+    _, admin_h = await make_user(db, user_type="admin")
+    assert for_you.mix_rollout() == 100
+    assert {for_you.variant_for(str(ObjectId())) for _ in range(300)} == {"mix"}
+    r = (await client.get("/api/v1/metrics/for-you?days=7", headers=admin_h)).json()
+    assert r["mix_rollout"] == 100

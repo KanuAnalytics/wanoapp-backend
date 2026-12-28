@@ -106,8 +106,13 @@ def discover_filter() -> dict:
     return {**showable_filter(), **NOT_POLITICAL, "reach_limited": {"$ne": True}}
 
 
+def mix_rollout() -> int:
+    """Percent of viewers in "mix" (FOR_YOU_MIX_ROLLOUT, which a server setting can override)."""
+    return max(0, min(100, int(getattr(settings, "FOR_YOU_MIX_ROLLOUT", 100))))
+
+
 def variant_for(viewer: str) -> str:
-    rollout = max(0, min(100, int(getattr(settings, "FOR_YOU_MIX_ROLLOUT", 50))))
+    rollout = mix_rollout()
     bucket = int(hashlib.sha256(viewer.encode()).hexdigest()[:8], 16) % 100
     return "mix" if bucket < rollout else "control"
 
@@ -713,7 +718,7 @@ async def report(db, days: int, shapes: bool = False) -> dict:
         for src in v["by_source"].values():
             finish(src)
         finish(v)
-    res = {"days": days, "since": since.isoformat(), "variants": out}
+    res = {"days": days, "since": since.isoformat(), "mix_rollout": mix_rollout(), "variants": out}
     if shapes:      # asked for: a second pass over the impressions
         res["by_shape"] = await _by_shape(db, since)
     return res

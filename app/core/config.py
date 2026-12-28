@@ -75,7 +75,9 @@ class Settings(BaseSettings):
 
     # For You feed A/B test: percent of viewers who get the mixed feed
     # (personal + fresh + trending + following); the rest get Recombee only.
-    FOR_YOU_MIX_ROLLOUT: int = 50
+    # 100 from 28 Dec 2026: over 7 days the mix beat Recombee-only on every
+    # measure (watched 15.0% vs 11.4%, finished 26.6% vs 20.7%, skipped 59.6% vs 66.9%).
+    FOR_YOU_MIX_ROLLOUT: int = 100
 
     # How many proxies/load balancers sit in front of the API and append to
     # X-Forwarded-For. The client's real IP is that many entries from the right.
