@@ -53,6 +53,6 @@ async def test_mix_goes_to_everyone_and_the_report_says_so(client, db):
     from app.services import for_you
     _, admin_h = await make_user(db, user_type="admin")
     assert for_you.mix_rollout() == 100
-    assert {for_you.variant_for(str(ObjectId())) for _ in range(300)} == {"mix"}
+    assert {for_you.variant_for(str(ObjectId())) for _ in range(300)} <= set(for_you.MIX_VARIANTS)
     r = (await client.get("/api/v1/metrics/for-you?days=7", headers=admin_h)).json()
     assert r["mix_rollout"] == 100

@@ -125,14 +125,14 @@ async def test_R2_thousands_of_videos_stay_fast(client, db, rb):
 
 async def test_R2_rollout_splits_viewers_evenly(monkeypatch):
     from app.core.config import settings
-    from app.services.for_you import variant_for
+    from app.services.for_you import variant_for, MIX_VARIANTS
     monkeypatch.setattr(settings, "FOR_YOU_MIX_ROLLOUT", 50)
-    mix = sum(variant_for(f"user{i}") == "mix" for i in range(2000))
+    mix = sum(variant_for(f"user{i}") in MIX_VARIANTS for i in range(2000))
     assert 900 < mix < 1100, mix
     monkeypatch.setattr(settings, "FOR_YOU_MIX_ROLLOUT", 0)
     assert all(variant_for(f"u{i}") == "control" for i in range(200))
     monkeypatch.setattr(settings, "FOR_YOU_MIX_ROLLOUT", 100)
-    assert all(variant_for(f"u{i}") == "mix" for i in range(200))
+    assert all(variant_for(f"u{i}") in MIX_VARIANTS for i in range(200))
 
 
 async def test_R2_report_with_no_data(client, db, rb):

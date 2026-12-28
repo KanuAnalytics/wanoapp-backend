@@ -78,6 +78,9 @@ class Settings(BaseSettings):
     # 100 from 28 Dec 2026: over 7 days the mix beat Recombee-only on every
     # measure (watched 15.0% vs 11.4%, finished 26.6% vs 20.7%, skipped 59.6% vs 66.9%).
     FOR_YOU_MIX_ROLLOUT: int = 100
+    # Test inside the mix (Dec 2026): percent of mix viewers who get "mix_plus",
+    # with more trending posts and Wano Picks and fewer personal picks.
+    FOR_YOU_PLUS_ROLLOUT: int = 50
 
     # How many proxies/load balancers sit in front of the API and append to
     # X-Forwarded-For. The client's real IP is that many entries from the right.

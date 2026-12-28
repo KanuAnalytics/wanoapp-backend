@@ -2387,6 +2387,7 @@ const RENDER = {
     main.replaceChildren(...head("For You report", `How people watched For You over the last ${days} days, per test variant and per source. \"Watched\" = shown and played; the other rates are out of the watched ones.`),
       pick, el("div", { class: "card" }, el("h3", { text: "By variant" }),
         r.mix_rollout === undefined ? null : el("p", { class: "small", text: `New people now: ${r.mix_rollout}% get the mix, ${100 - r.mix_rollout}% the old feed (Recombee only). The table still counts the old feed's posts shown in this period.` }),
+        r.plus_rollout === undefined ? null : el("p", { class: "small", text: `Test inside the mix: ${r.plus_rollout}% of mix viewers get "mix_plus" (more trending posts and Wano Picks, fewer personal picks); compare it with "mix".` }),
         top, gap), ...per);
   },
 

@@ -1,7 +1,8 @@
 """The For You feed: Recombee's personal picks blended with Wano's own sources,
 then re-ranked with feed rules.
 
-Sources (share of a page, for a viewer in the "mix" variant):
+Sources (share of a page, for a viewer in the "mix" variant; "mix_plus", a test
+inside the mix, uses SHARES_PLUS: more trending and Wano Picks):
   personal   ~70%  Recombee RecommendItemsToUser / RecommendNextItems
   fresh      ~15%  posts under 72 h old with few views, so new work gets tested
   trending   ~10%  last 7 days, ranked by engagement velocity
@@ -62,6 +63,12 @@ OVERFETCH = 5
 FAST_OVERFETCH = 3
 
 SHARES = {"fresh": 0.15, "trending": 0.10, "following": 0.05, "local": 0.10}
+# "mix_plus" (test, Dec 2026). In the 7 days to 28 Dec, mix viewers finished 51%
+# of trending posts and 19% of personal picks, and none of the brand-new ones;
+# so: trending 0.10 -> 0.25, Wano Picks (posts the team chose, 7 days) 0.10,
+# fresh 0.15 -> 0.10. Personal picks drop from ~70% to ~40% of a page.
+SHARES_PLUS = {"fresh": 0.10, "trending": 0.25, "picks": 0.10, "following": 0.05, "local": 0.10}
+MIX_VARIANTS = ("mix", "mix_plus")
 
 # "fy_taste" switch (Dec 2026): learn from how this viewer actually watched in the
 # last TASTE_HOURS, per creator. Watched to the end (or more) = a "love"; swiped
@@ -111,10 +118,20 @@ def mix_rollout() -> int:
     return max(0, min(100, int(getattr(settings, "FOR_YOU_MIX_ROLLOUT", 100))))
 
 
+def plus_rollout() -> int:
+    """Percent of mix viewers in "mix_plus" (FOR_YOU_PLUS_ROLLOUT)."""
+    return max(0, min(100, int(getattr(settings, "FOR_YOU_PLUS_ROLLOUT", 50))))
+
+
 def variant_for(viewer: str) -> str:
     rollout = mix_rollout()
     bucket = int(hashlib.sha256(viewer.encode()).hexdigest()[:8], 16) % 100
-    return "mix" if bucket < rollout else "control"
+    if bucket >= rollout:
+        return "control"
+    # A second, independent bucket, so the split inside the mix doesn't follow
+    # the first one (and changing one rollout never reshuffles the other).
+    plus = int(hashlib.sha256(("plus:" + viewer).encode()).hexdigest()[:8], 16) % 100
+    return "mix_plus" if plus < plus_rollout() else "mix"
 
 
 # African countries and territories (ISO 3166 alpha-2). Under "feed_mix", viewers
@@ -140,9 +157,9 @@ def _quotas(limit: int, variant: str, follows_anyone: bool, has_city: bool = Fal
     pick stays on every page, so Recombee keeps learning. Signed-out viewers
     get no "fresh" slots: brand-new posts are tested on people with an
     account, so a first visit isn't spent on untested posts."""
-    if variant != "mix":
+    if variant not in MIX_VARIANTS:
         return {"personal": limit}
-    shares = dict(SHARES)
+    shares = dict(SHARES_PLUS if variant == "mix_plus" else SHARES)
     if mix and follows >= FOLLOWS_FOR_MORE:
         shares["following"] = FOLLOWING_SHARE_PLUS
     q = {}
@@ -163,7 +180,7 @@ def _quotas(limit: int, variant: str, follows_anyone: bool, has_city: bool = Fal
             q[src] = 0
     if mix and limit >= 2:
         # Never more than limit - 1 for the others: drop the least-watched first.
-        for src in ("fresh", "local", "trending", "following"):
+        for src in ("fresh", "local", "picks", "trending", "following"):
             while sum(q.values()) > limit - 1 and q.get(src, 0) > 0:
                 q[src] -= 1
     q["personal"] = max(0, limit - sum(q.values()))
@@ -174,7 +191,7 @@ def _slot_plan(limit: int, quotas: Dict[str, int]) -> List[str]:
     """Spread the non-personal slots evenly through the page."""
     plan = ["personal"] * limit
     taken = set()
-    for src in ("fresh", "trending", "following", "local"):
+    for src in ("fresh", "trending", "picks", "following", "local"):
         k = quotas.get(src, 0)
         for i in range(k):
             pos = min(limit - 1, max(1, round((i + 1) * limit / (k + 1))))
@@ -257,6 +274,15 @@ async def _trending(db, excluded_oids, own, country=None) -> List[dict]:
     """Momentum-ranked trending (app/services/trending.py), viewer's country first."""
     from app.services import trending
     return await trending.top(db, country=country, limit=40, exclude_oids=excluded_oids, exclude_creator=own)
+
+
+async def _picks(db, excluded: set, own) -> List[dict]:
+    """Current Wano Picks (Admin > Wano Picks, 7 days each), newest pick first."""
+    now = datetime.utcnow()
+    rows = await db.picks.find({"active": True, "until": {"$gt": now}}, {"video_id": 1}).sort("at", -1).to_list(40)
+    ids = [str(r["video_id"]) for r in rows if isinstance(r.get("video_id"), ObjectId)]
+    docs = await _docs_for(db, ids, excluded)
+    return [d for d in docs if own is None or d.get("creator_id") != own]
 
 
 async def _local(db, city_key: str, excluded_oids, own) -> List[dict]:
@@ -535,7 +561,7 @@ async def _assemble(db, page, ids, excluded: set, own, user: dict, following: li
                      mix=page.mix, follows=len(following), guest=own is None)
     # Every source at the same time: they don't depend on each other.
     jobs = {"personal": _docs_for(db, ids, excluded) if ids else _popular_backup(db, excluded_oids, own)}
-    if page.variant == "mix":
+    if page.variant in MIX_VARIANTS:
         country = (user.get("localization") or {}).get("country")
         jobs["fresh"] = _fresh(db, excluded_oids, own, country if isinstance(country, str) else None)
         if page.mix and isinstance(country, str) and country.upper() not in AFRICA:
@@ -546,11 +572,13 @@ async def _assemble(db, page, ids, excluded: set, own, user: dict, following: li
         jobs["following"] = _following(db, following, excluded_oids)
         if city_key:
             jobs["local"] = _local(db, city_key, excluded_oids, own)
+        if page.variant == "mix_plus":
+            jobs["picks"] = _picks(db, excluded, own)
     queues = dict(zip(jobs.keys(), await asyncio.gather(*jobs.values())))
 
     # Each post counts for its most specific source only.
     claimed = set()
-    for k in ("following", "local", "trending", "fresh", "personal"):   # a rising post is "trending", not "fresh"
+    for k in ("following", "local", "picks", "trending", "fresh", "personal"):   # a rising post is "trending", not "fresh"
         if k in queues:
             queues[k] = [d for d in queues[k] if str(d["_id"]) not in claimed]
             claimed.update(str(d["_id"]) for d in queues[k])
@@ -591,7 +619,7 @@ async def _assemble(db, page, ids, excluded: set, own, user: dict, following: li
         counts[c] = counts.get(c, 0) + 1
         prev = c
 
-    backup_order = ["personal", "trending", "fresh", "following", "local", "popular"]
+    backup_order = ["personal", "trending", "picks", "fresh", "following", "local", "popular"]
     backup_loaded = False
 
     async def load_backup():
@@ -718,7 +746,8 @@ async def report(db, days: int, shapes: bool = False) -> dict:
         for src in v["by_source"].values():
             finish(src)
         finish(v)
-    res = {"days": days, "since": since.isoformat(), "mix_rollout": mix_rollout(), "variants": out}
+    res = {"days": days, "since": since.isoformat(), "mix_rollout": mix_rollout(),
+           "plus_rollout": plus_rollout(), "variants": out}
     if shapes:      # asked for: a second pass over the impressions
         res["by_shape"] = await _by_shape(db, since)
     return res
