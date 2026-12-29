@@ -188,7 +188,10 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 # Dec 2026, app 2.3.83: approved businesses add "Order on WhatsApp" (item + price) to their videos
                 "order_button",
                 # Dec 2026, app 2.3.83: payouts to mobile money networks (MTN, M-Pesa, Airtel...), paid with a reference
-                "momo_payouts")
+                "momo_payouts",
+                # Dec 2026, app 2.3.83: bring in several videos at once (up to 10, labelled once), sent one
+                # after another by the post queue; the per-post limits (30 a day, 300 in all) still apply
+                "bring_batch")
 
 
 @router.get("/features")
