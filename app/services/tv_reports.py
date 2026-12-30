@@ -37,6 +37,8 @@ from typing import Optional
 from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
+from app.services.email_safety import SAFETY_LINE_HTML, SAFETY_LINE_TEXT
+
 logger = logging.getLogger(__name__)
 
 SWITCH = "tv_monthly_reports"
@@ -200,7 +202,8 @@ def render(rep: dict, owner_name: str = "") -> tuple:
                      " / ".join(num(reached[k], "%") for k in ("25", "50", "75", "end")))
     lines += ["", rep["tip"], "",
               "How we count: real plays only. One person watching more than once in a day counts once.",
-              "Questions, or a new email for these reports? Just reply to this email.", "", "The Wano TV team"]
+              "Questions, or a new email for these reports? Just reply to this email.", "", "The Wano TV team", "",
+              SAFETY_LINE_TEXT]
     text = "\n".join(lines)
 
     def kpi(v, label, sub=""):
@@ -234,7 +237,7 @@ def render(rep: dict, owner_name: str = "") -> tuple:
 <p style="margin:16px 0;padding:12px 14px;border-radius:12px;background:#EAF6F0">{escape(rep['tip'])}</p>
 <p style="font-size:12px;color:#5B6166">How we count: real plays only. One person watching more than once in a day counts once.
 Viewers are never named. Questions, or a new email for these reports? Just reply to this email.</p>
-<p>The Wano TV team</p></div></body></html>"""
+<p>The Wano TV team</p>{SAFETY_LINE_HTML}</div></body></html>"""
     return subj, text, html
 
 

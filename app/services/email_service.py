@@ -13,6 +13,8 @@ import secrets
 from datetime import datetime
 from typing import Iterable
 
+from app.services.email_safety import SAFETY_LINE_HTML
+
 logger = logging.getLogger(__name__)
 
 class EmailService:
@@ -85,6 +87,7 @@ class EmailService:
                 <hr style="border: none; border-top: 1px solid #eee; margin: 30px 0;">
                 <p style="color: #999; font-size: 12px;">If you didn't request this, you can safely ignore this email.</p>
                 <p>Best regards,<br>The WanoApp Team</p>
+                {SAFETY_LINE_HTML}
             </body>
         </html>
         """
@@ -132,6 +135,7 @@ class EmailService:
                 <hr style="border: none; border-top: 1px solid #eee; margin: 30px 0;">
                 <p style="color: #999; font-size: 12px;">If you didn't request a password reset, you can safely ignore this email.</p>
                 <p>Best regards,<br>The WanoApp Team</p>
+                {SAFETY_LINE_HTML}
             </body>
         </html>
         """
@@ -172,6 +176,7 @@ class EmailService:
                 <hr style="border: none; border-top: 1px solid #eee; margin: 30px 0;">
                 <p style="color: #999; font-size: 12px;">If you didn't try to sign in, you can ignore this email: nobody can sign in without the code.</p>
                 <p>Best regards,<br>The WanoApp Team</p>
+                {SAFETY_LINE_HTML}
             </body>
         </html>
         """

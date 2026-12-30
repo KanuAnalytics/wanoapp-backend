@@ -33,6 +33,7 @@ from typing import Optional
 from bson import ObjectId
 from fastapi import HTTPException
 
+from app.services.email_safety import SAFETY_LINE_TEXT
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -155,11 +156,12 @@ def email_parts(u: dict) -> tuple:
             "start, and we didn't give you a good enough reason to stay.\n\n"
             "We've spent this year fixing that. Here's what's different now:\n\n"
             + "".join(f"- {p}\n" for p in points) +
-            "\nWano is still what it was meant to be: a home for Africa and the diaspora, made by us, for us.\n\n"
+            "\nWano is still what it was meant to be: a home for Africa and the diaspora. Home, wherever you are.\n\n"
             f"If you still have Wano, update it from the Play Store or App Store. If not, it's free here: {store}\n\n"
             "We'd love to see you back. And if something still isn't right, just reply to this email. "
             "A real person reads every one.\n\nThe Wano Team\n\n"
             "Wano will never ask for your password or a code by email.\n"
+            f"{SAFETY_LINE_TEXT}\n"
             f"Don't want emails like this? Unsubscribe: {unsub}\n")
     lis = "".join(f'<li style="margin:0 0 8px">{escape(p)}</li>' for p in points)
     html = f"""<!doctype html><html><body style="margin:0;background:#f4f6f5">
@@ -169,13 +171,14 @@ def email_parts(u: dict) -> tuple:
 <p>You joined Wano a while ago, and we'll be honest: back then the app was slow, videos took too long to start, and we didn't give you a good enough reason to stay.</p>
 <p>We've spent this year fixing that. Here's what's different now:</p>
 <ul style="padding-left:20px">{lis}</ul>
-<p>Wano is still what it was meant to be: a home for Africa and the diaspora, made by us, for us.</p>
+<p>Wano is still what it was meant to be: a home for Africa and the diaspora. Home, wherever you are.</p>
 <p style="text-align:center;margin:26px 0"><a href="{escape(store)}" style="background:#176C4B;color:#fff;text-decoration:none;font-weight:bold;padding:14px 28px;border-radius:28px;display:inline-block">Open Wano</a></p>
 <p>If you still have Wano, update it from the Play Store or App Store first.</p>
 <p>We'd love to see you back. And if something still isn't right, just reply to this email. A real person reads every one.</p>
 <p>The Wano Team</p>
 <hr style="border:none;border-top:1px solid #ddd;margin:26px 0">
 <p style="font-size:12px;color:#777">Wano will never ask for your password or a code by email.<br>
+Wano will never ask you for money, and only emails you from @wanoafrica.com. Not sure a message is from us? See <a href="https://wanoafrica.com/scam-warning" style="color:#777">wanoafrica.com/scam-warning</a><br>
 Don't want emails like this? <a href="{escape(unsub)}" style="color:#777">Unsubscribe</a></p>
 </div></body></html>"""
     return SUBJECT, text, html, unsub
