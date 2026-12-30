@@ -191,7 +191,10 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 "momo_payouts",
                 # Dec 2026, app 2.3.83: bring in several videos at once (up to 10, labelled once), sent one
                 # after another by the post queue; the per-post limits (30 a day, 300 in all) still apply
-                "bring_batch")
+                "bring_batch",
+                # Dec 2026, app 2.3.84: ask for a store rating after posting and following too, and
+                # "Rate Wano" in Settings; still only the stores' own card, at most once a session
+                "rating_moments")
 
 
 @router.get("/features")
