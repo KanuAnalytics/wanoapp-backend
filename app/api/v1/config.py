@@ -194,7 +194,10 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 "bring_batch",
                 # Dec 2026, app 2.3.84: ask for a store rating after posting and following too, and
                 # "Rate Wano" in Settings; still only the stores' own card, at most once a session
-                "rating_moments")
+                "rating_moments",
+                # Jan 2027, app 2.3.84: Arabic shows right to left (mirrored layout) once the app is
+                # reopened; off = Arabic words in the usual left-to-right layout
+                "app_rtl")
 
 
 @router.get("/features")
