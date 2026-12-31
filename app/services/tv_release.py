@@ -1,4 +1,10 @@
-"""UTC episode embargoes and the weekly-release worker. Older episodes stay live."""
+"""UTC episode embargoes and the weekly-release worker. Older episodes stay live.
+
+tv_film_premiere (Dec 2026, server only, starts off): a film set to Coming soon with an
+automatic premiere time goes Live by itself at that time, if nothing is missing, and
+everyone who tapped Remind me is told, the same as pressing Live in the admin. Before
+this only series went live by themselves, so a film's premiere depended on someone
+being at Admin at the exact minute (She Ran, 31 Dec 2026, went up two hours late)."""
 import asyncio
 import logging
 from datetime import datetime, timezone, timedelta
@@ -7,6 +13,8 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 log = logging.getLogger(__name__)
+
+FILM_SWITCH = "tv_film_premiere"
 
 
 def utc(value):
@@ -111,7 +119,14 @@ async def publish_due(db, now: Optional[datetime] = None):
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
     count = 0
-    async for doc in db.tv_titles.find({"type": "series", "$or": [{"status": "coming_soon"}, {"is_active": True}]}):
+    query = {"type": "series", "$or": [{"status": "coming_soon"}, {"is_active": True}]}
+    films = await tv_more.on(db, FILM_SWITCH)
+    if films:
+        query = {"$or": [query, {"type": {"$ne": "series"}, "status": "coming_soon", "premiere_at": {"$ne": None}}]}
+    async for doc in db.tv_titles.find(query):
+        film = doc.get("type") != "series"
+        if film and not films:
+            continue
         try:
             premiere = stored_time(doc.get("premiere_at"))
         except (ValueError, TypeError):
@@ -127,6 +142,14 @@ async def publish_due(db, now: Optional[datetime] = None):
             doc = {**doc, "is_active": True, "status": "live"}
             tv_more.clear_cache()
             count += 1
+            log.info("Wano TV premiere: %s went live by itself", doc.get("slug"))
+            if film:
+                # The same reminders pressing Live sends (tv_admin.set_status).
+                try:
+                    await tv_more.send_reminders(db, doc)
+                except Exception:
+                    log.exception("Premiere reminders failed for %s", doc.get("slug"))
+                continue
         for ep in episodes(doc):
             if ep.get("publish_at") and released(ep, now) and ep.get("video_url") and (not ep.get("cf_uid") or ep.get("cf_ready") is True):
                 await _notify(db, doc, ep, now)

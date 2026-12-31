@@ -197,7 +197,10 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 "rating_moments",
                 # Jan 2027, app 2.3.84: Arabic shows right to left (mirrored layout) once the app is
                 # reopened; off = Arabic words in the usual left-to-right layout
-                "app_rtl")
+                "app_rtl",
+                # Dec 2026, server only: a Coming soon film with an automatic premiere time goes Live by
+                # itself at that time (series already did), and Remind me people are told
+                "tv_film_premiere")
 
 
 @router.get("/features")

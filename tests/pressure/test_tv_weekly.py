@@ -107,3 +107,55 @@ async def test_analytics_report_separates_completed_and_early_exits(db,spaces,rb
     rows=await tv_analytics.report(db,30)
     assert rows[0]['starts']==2 and rows[0]['completed']==1
     assert rows[0]['stopped_under_25']==1 and rows[0]['stopped_25_50']==0
+
+
+# tv_film_premiere: a Coming soon film goes Live by itself at its premiere time.
+from tests.pressure.test_tv_protect import _title as _film
+
+
+async def test_film_premiere_off_by_default_waits_for_live_button(db, spaces, rb):
+    now = datetime.now(timezone.utc)
+    fid = await _film(db, "she-ran", is_active=False, status="coming_soon", premiere_at=now - timedelta(minutes=1))
+    assert await tv_release.publish_due(db, now) == 0
+    assert (await db.tv_titles.find_one({"_id": ObjectId(fid)}))["status"] == "coming_soon"
+
+
+async def test_film_premiere_goes_live_on_time_once_and_tells_remind_me(db, spaces, rb, monkeypatch):
+    await _on(db, "tv_film_premiere")
+    now = datetime.now(timezone.utc)
+    fid = await _film(db, "amanzi", is_active=False, status="coming_soon", premiere_at=now + timedelta(hours=1))
+    await db.tv_reminders.insert_one({"title_id": ObjectId(fid), "user_id": ObjectId(), "at": now})
+    sent = []
+    async def reminders(db_, doc):
+        sent.append(doc["slug"]); return 1
+    monkeypatch.setattr(tv_more, "send_reminders", reminders)
+    assert await tv_release.publish_due(db, now) == 0            # not yet
+    assert await tv_release.publish_due(db, now + timedelta(hours=1)) == 1
+    doc = await db.tv_titles.find_one({"_id": ObjectId(fid)})
+    assert doc["status"] == "live" and doc["is_active"] is True
+    assert await tv_release.publish_due(db, now + timedelta(hours=2)) == 0   # never twice
+    assert sent == ["amanzi"]
+
+
+async def test_film_premiere_never_publishes_hidden_unready_or_unscheduled(db, spaces, rb):
+    await _on(db, "tv_film_premiere")
+    now = datetime.now(timezone.utc)
+    past = now - timedelta(minutes=1)
+    hidden = await _film(db, "hidden-one", is_active=False, status="hidden", premiere_at=past)
+    unready = await _film(db, "no-film", is_active=False, status="coming_soon", premiere_at=past, video_url="")
+    unscheduled = await _film(db, "no-time", is_active=False, status="coming_soon")
+    assert await tv_release.publish_due(db, now) == 0
+    for fid, st in ((hidden, "hidden"), (unready, "coming_soon"), (unscheduled, "coming_soon")):
+        doc = await db.tv_titles.find_one({"_id": ObjectId(fid)})
+        assert doc["status"] == st and not doc["is_active"]
+
+
+async def test_film_premiere_reminder_failure_still_goes_live(db, spaces, rb, monkeypatch):
+    await _on(db, "tv_film_premiere")
+    now = datetime.now(timezone.utc)
+    fid = await _film(db, "boom", is_active=False, status="coming_soon", premiere_at=now - timedelta(seconds=1))
+    async def broken(db_, doc):
+        raise RuntimeError("push down")
+    monkeypatch.setattr(tv_more, "send_reminders", broken)
+    assert await tv_release.publish_due(db, now) == 1
+    assert (await db.tv_titles.find_one({"_id": ObjectId(fid)}))["is_active"] is True
