@@ -354,6 +354,8 @@ async def top(db, *, country: Optional[str] = None, limit: int = 40,
         creators = {d.get("creator_id") for d in docs.values() if isinstance(d.get("creator_id"), ObjectId)}
         ok = {u["_id"] async for u in db.users.find({"_id": {"$in": list(creators)}, "is_active": {"$ne": False}},
                                                      {"_id": 1})}
+        from app.services import teen_reach  # "teen_reach": under-16 creators stay out of Trending
+        ok -= await teen_reach.among(db, ok)
         for v, s in chunk:
             d = docs.get(v)
             if d and d.get("creator_id") in ok:

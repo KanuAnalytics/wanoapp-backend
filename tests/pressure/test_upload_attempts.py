@@ -165,3 +165,43 @@ async def test_UC2_video_status_unknown_is_404_and_one_account_cant_spend_the_cl
     _, h2 = await make_user(db)
     assert (await client.get("/video/" + "a" * 32, headers=h2)).status_code == 200
     uv._status_hits.clear()
+
+
+async def test_UA_joined_videos_are_not_counted_as_lost_posts(client, db):
+    """Jan 2027: the editor's joined-video uploads (no account) are counted on
+    their own, against the stitch job, not as "no post at all"."""
+    from app.services import stitch_jobs
+    _, h = await make_user(db)
+    mine = await _address(client, h)                       # a person's upload, never posted
+    done = await _address(client, None, IPHONE)             # Lambda upload, job finished
+    lost = await _address(client, None, IPHONE)             # Lambda upload, job failed
+    await db.upload_attempts.update_many({"_id": {"$in": [done, lost]}}, {"$set": {"anonymous": True, "editor": True}})
+    await db.pending_videos.insert_one({"status": stitch_jobs.STATUS_COMPLETED, "result": {"stream_uid": done}})
+    await db.pending_videos.insert_one({"status": stitch_jobs.STATUS_FAILED, "result": None})
+    s = await ua.summary(db, 7)
+    assert s["attempts"] == 1 and s["no_post"] == 1 and s["posted"] == 0
+    assert s["joined_videos"] == {"made": 2, "became_posts": 1, "not_posts": 1}
+    assert s["without_account"]["video_editor"] == 2
+    assert mine not in (done, lost)
+
+
+async def test_UA_a_finished_stitch_job_marks_its_joined_upload_posted(db, monkeypatch):
+    from app.services import stitch_jobs
+    uid = secrets.token_hex(16)
+    await db.upload_attempts.insert_one({"_id": uid, "at": datetime.utcnow(), "anonymous": True, "editor": True,
+                                         "folder": "videos", "platform": "other", "size": 1})
+    job = {"_id": ObjectId(), "clips": [], "audio_url": None, "music_start": 0}
+    await db.pending_videos.insert_one({"_id": job["_id"], "status": stitch_jobs.STATUS_PROCESSING})
+
+    async def fake_cut(url, start):
+        return None
+
+    async def fake_post(j, stitched):
+        return "vid1"
+    monkeypatch.setattr(stitch_jobs.music_cut, "from_start", fake_cut)
+    monkeypatch.setattr(stitch_jobs, "_invoke_edit_video_lambda", lambda payload: {"stream_uid": uid, "file_url": "f"})
+    monkeypatch.setattr(stitch_jobs, "_build_lambda_payload", lambda j, m=None: {})
+    monkeypatch.setattr(stitch_jobs, "_create_post", fake_post)
+    await stitch_jobs._run_job(job)
+    assert (await db.upload_attempts.find_one({"_id": uid})).get("posted_at")
+    assert (await db.pending_videos.find_one({"_id": job["_id"]}))["status"] == stitch_jobs.STATUS_COMPLETED

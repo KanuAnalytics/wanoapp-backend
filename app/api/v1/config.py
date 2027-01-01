@@ -200,7 +200,12 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 "app_rtl",
                 # Dec 2026, server only: a Coming soon film with an automatic premiere time goes Live by
                 # itself at that time (series already did), and Remind me people are told
-                "tv_film_premiere")
+                "tv_film_premiere",
+                # Jan 2027, server only: like TikTok, under-16 creators' videos stay out of For You,
+                # New and Trending for strangers; their followers still see them
+                "teen_reach",
+                # Jan 2027, app 2.3.84: sign-up asks for a birthday (13+, like TikTok and Instagram)
+                "signup_birthday")
 
 
 @router.get("/features")

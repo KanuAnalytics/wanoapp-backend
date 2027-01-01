@@ -605,8 +605,14 @@ async def _assemble(db, page, ids, excluded: set, own, user: dict, following: li
             # Signed out: only creators with a known birthday, 16+ (app/services/guest_safe.py).
             from app.services import guest_safe
             inactive |= {u["_id"] for u in found if not guest_safe.public_ok(u)}
+        # "teen_reach": under-16 creators are shown only to people who follow
+        # them (the "following" part) and to themselves, never to strangers.
+        from app.services import teen_reach
+        young = ({u["_id"] for u in found if teen_reach.young(u)} - {own} - set(following or [])
+                 if own is not None and await teen_reach.on(db) else set())
         for k in queues:
-            queues[k] = [d for d in queues[k] if d.get("creator_id") in known and d.get("creator_id") not in inactive]
+            queues[k] = [d for d in queues[k] if d.get("creator_id") in known and d.get("creator_id") not in inactive
+                         and d.get("creator_id") not in young]
 
     used = set(excluded)
     counts: Dict[str, int] = {}
@@ -633,6 +639,9 @@ async def _assemble(db, page, ids, excluded: set, own, user: dict, following: li
         if own is None:
             from app.services import guest_safe
             known_ok &= await guest_safe.adult_ids(db, known_ok)
+        else:
+            from app.services import teen_reach
+            known_ok -= await teen_reach.among(db, known_ok) - {own} - set(following or [])
         queues["popular"] = [d for d in docs if d.get("creator_id") in known_ok]
 
     for src in _slot_plan(slots, quotas):

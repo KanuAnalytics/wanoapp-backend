@@ -305,6 +305,8 @@ const FEATURES = {
   tv_age_gate: ["Wano TV: age ratings", "Titles rated above someone's age (16+, 18+…) are left out of Wano TV, History, the feed strip and downloads for accounts whose birthday makes them under that age. Unknown birthdays count as adult. Server only: works for every app version."],
   tv_loves: ["Wano TV: hearts", "A heart on each title, with the count. Needs the next app build."],
   tv_film_premiere: ["Wano TV: films premiere by themselves", "Server only, every app version. A film set to Coming soon with an \"Automatic premiere (UTC)\" time goes Live by itself at that time, if nothing is missing (the Ready? column says ✓), and everyone who tapped Remind me gets the same notification as pressing Live. Series already do this. Off: films only go Live when someone presses Live."],
+  signup_birthday: ["Sign-up asks for a birthday", "App 2.3.84 (build 262). New accounts pick their birthday when signing up; under 13 can't sign up (and that phone can't try again for a day). Nothing changes in older apps."],
+  teen_reach: ["Teens: under-16s stay out of For You, New and Trending", "Server only, every app version. Like TikTok: videos by creators whose birthday makes them under 16 are shown only to people who follow them (and on their profile), not to strangers in For You, New or Trending, and nobody else can use them for replies or duets. Unknown birthdays count as adult."],
   tv_coming_soon: ["Wano TV: Coming soon", "Titles set to Coming soon in Wano TV titles show in their own row with Remind me; going Live sends those people a notification. Needs the next app build."],
   tv_clips: ["Wano TV: clips in the feed", "Feed posts linked to a title (Wano TV titles > Clips) show a Watch the full film button. Needs the next app build."],
   tv_downloads: ["Wano TV: downloads", "Download a film to watch with no data (signed-in people, 20 a day, kept 30 days in the app). Only titles with an offline copy. Needs the next app build."],
@@ -904,8 +906,10 @@ const RENDER = {
         ...Object.entries(a.by_platform).map(([k, v]) => el("tr", {}, el("td", { class: "muted", text: `${k}: posted` }), el("td", { text: `${num(v.posted)} of ${num(v.attempts)}` }))),
         el("tr", {}, el("td", { class: "muted", text: "Typical file size: posted / not posted" }), el("td", { text: `${a.size_mb.posted ?? "–"} MB / ${a.size_mb.not_posted ?? "–"} MB` })),
         ...(a.without_account ? [
-          el("tr", {}, el("td", { text: "Without an account: video editor" }), el("td", { text: num(a.without_account.video_editor) })),
-          el("tr", {}, el("td", { text: "Without an account: others (must be 0 before \"Uploads need an account\" goes on)" }), el("td", { text: num(a.without_account.others) }))] : []))),
+          el("tr", {}, el("td", { text: "Without an account: video editor (joined videos, counted below, not above)" }), el("td", { text: num(a.without_account.video_editor) })),
+          el("tr", {}, el("td", { text: "Without an account: others (must be 0 before \"Uploads need an account\" goes on)" }), el("td", { text: num(a.without_account.others) }))] : []),
+        ...(a.joined_videos ? [el("tr", {}, el("td", { text: "Editor's joined videos that became posts" }),
+          el("td", { text: `${num(a.joined_videos.became_posts)} of ${num(a.joined_videos.made)}` }))] : []))),
       el("h3", { text: `Why posts were refused (${num(a.refusals)})` }),
       a.refusal_reasons.length ? el("table", {}, el("tbody", {}, ...a.refusal_reasons.map((x) => el("tr", {}, el("td", { text: x.reason }), el("td", { text: num(x.count) })))))
         : el("div", { class: "empty", text: "None yet." }));

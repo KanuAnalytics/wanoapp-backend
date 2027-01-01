@@ -400,7 +400,10 @@ async def test_E3_weekly_prompt_roundup_reminder(db, monkeypatch):
         await db.group_messages.insert_one({"group_id": gid, "sender_id": ObjectId(off), "kind": "text", "text": f"m{i}",
                                             "created_at": datetime.utcnow()})
     evening = datetime.utcnow().replace(hour=18)
-    assert await gp.roundups(db, evening) == 1 and sent[-1][1] == "4 new messages today"
+    # The 3 messages, plus the question of the week when it was posted that same day
+    # (it was on 21 Dec 2026, when this test was written; on any other day it's 3).
+    today = 3 + (1 if p["created_at"].date() == evening.date() else 0)
+    assert await gp.roundups(db, evening) == 1 and sent[-1][1] == f"{today} new messages today"
     assert await gp.roundups(db, evening) == 0
     # event reminder an hour before
     await db.group_messages.insert_one({"group_id": gid, "sender_id": ObjectId(off), "kind": "event", "created_at": datetime.utcnow(),

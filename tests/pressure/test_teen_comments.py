@@ -16,8 +16,9 @@ C = "/api/v1/"
 
 
 def _born(years):
-    now = datetime.utcnow()
-    return datetime(now.year - years, 1, 1) if now.month > 1 or now.day > 1 else datetime(now.year - years - 1, 1, 1)
+    # Half a year past the birthday, so the age is `years` whatever today's date
+    # (the old 1 January birthday made a 17-year-old turn 18 on New Year's Day).
+    return datetime.utcnow() - timedelta(days=round((years + 0.5) * 365.25))
 
 
 async def _on(db, **extra):

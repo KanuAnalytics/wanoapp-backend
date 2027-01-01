@@ -49,13 +49,18 @@ async def target(db, viewer: str, video_id: str, kind: str) -> dict:
     creator = v.get("creator_id")
     if creator != me:
         owner = await db.users.find_one({"_id": creator, "is_active": {"$ne": False}},
-                                        {"blocked_users": 1, "blocked_by": 1})
+                                        {"blocked_users": 1, "blocked_by": 1, "date_of_birth": 1})
         if not owner:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
         if _blocked(owner, me):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can't reply to this post")
         if v.get("remix_enabled") is False:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This creator turned off replies")
+        # "teen_reach": like TikTok, under-16s' videos can't be used by others for replies or duets.
+        from app.services import teen_reach
+        if teen_reach.young(owner) and await teen_reach.on(db):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="Replies and duets aren't available on this video")
     who = await db.users.find_one({"_id": creator}, {"username": 1}) or {}
     out = {"video_id": oid, "creator_id": creator, "type": kind}
     if isinstance(who.get("username"), str):

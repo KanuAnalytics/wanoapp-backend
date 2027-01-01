@@ -343,6 +343,11 @@ async def _run_job(job: dict) -> None:
         music_url = await music_cut.from_start(job.get("audio_url"), job.get("music_start"))
         stitched = await asyncio.to_thread(_invoke_edit_video_lambda, _build_lambda_payload(job, music_url))
         video_id = await _create_post(job, stitched)
+        try:   # the joined video's upload became a post (Admin > Posting attempts)
+            from app.services import upload_attempts
+            await upload_attempts.note_posted(db, [stitched.get("stream_uid")])
+        except Exception:
+            logger.warning("Stitch job %s: upload attempt not marked posted", job["_id"], exc_info=True)
         await db.pending_videos.update_one(
             {"_id": job["_id"]},
             {"$set": {

@@ -384,6 +384,11 @@ async def get_feed(
             # Political posts reach people who follow the writer, not strangers (post_writing).
             followed = [ObjectId(u) for u in (user_doc or {}).get("following", []) if ObjectId.is_valid(str(u))]
             match_conditions["$or"] = [{"political": {"$ne": True}}, {"creator_id": {"$in": followed[:2000]}}]
+            # "teen_reach": under-16 creators reach people who follow them, not strangers (like TikTok).
+            from app.services import teen_reach
+            young = set(await teen_reach.all_young(db)) - set(followed) - {ObjectId(current_user)}
+            if young:
+                match_conditions.setdefault("$and", []).append({"creator_id": {"$nin": list(young)}})
             if exclude_creator_ids:
                 match_conditions["creator_id"] = {"$nin": list(exclude_creator_ids)}
         else:
@@ -792,6 +797,7 @@ class NewCount(BaseModel):
 
 
 @router.get("/new-count", response_model=NewCount)
+@guest_safe.adults_only_for_guests
 async def new_count(
     response: Response,
     since: str = Query(..., min_length=24, max_length=24,
@@ -807,11 +813,17 @@ async def new_count(
     match = {"is_active": True, "privacy": "public", "$and": [new_feed.ready_filter()]}
     if current_user:
         user_doc = await db.users.find_one({"_id": ObjectId(current_user)},
-                                           {"blocked_users": 1, "blocked_by": 1}) or {}
+                                           {"blocked_users": 1, "blocked_by": 1, "following": 1}) or {}
         exclude = {ObjectId(current_user)}
         for key in ("blocked_users", "blocked_by"):
             exclude.update(x for x in (user_doc.get(key) or []) if isinstance(x, ObjectId))
         match["creator_id"] = {"$nin": list(exclude)}
+        # "teen_reach": the bubble counts only what New shows (under-16s reach followers only).
+        from app.services import teen_reach
+        followed = {x for x in (user_doc.get("following") or []) if isinstance(x, ObjectId)}
+        young = set(await teen_reach.all_young(db)) - followed - {ObjectId(current_user)}
+        if young:
+            match["$and"].append({"creator_id": {"$nin": list(young)}})
     result = await new_feed.new_count(db, match, ObjectId(since), current_user)
     response.headers["Cache-Control"] = "private, max-age=15"
     return result

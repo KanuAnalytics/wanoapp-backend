@@ -405,6 +405,36 @@ def _username_problem(username: str) -> str:
     msg = "Usernames can't have spaces or symbols: use letters, numbers, _ or . (3 to 30)."
     return f"{msg} Try {tip}" if USERNAME_RE.match(tip) else msg
 
+SIGNUP_AGE_LOCK = timedelta(hours=24)
+TOO_YOUNG = "You need to be 13 or older to use Wano"
+
+
+async def _signup_age_check(db, request, device: Optional[str]) -> None:
+    from app.services import age_check
+    dev = device.strip()[:100] or None if isinstance(device, str) else None
+    if dev:
+        try:
+            locked = await db.signup_age_locks.find_one({"_id": dev, "at": {"$gte": datetime.utcnow() - SIGNUP_AGE_LOCK}})
+        except Exception:
+            locked = None
+        if locked:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=TOO_YOUNG)
+    dob = request.date_of_birth
+    if dob is None:
+        return
+    try:
+        age_check.parse(dob.date().isoformat())
+    except HTTPException as e:
+        if e.detail == TOO_YOUNG and dev:
+            try:
+                await db.signup_age_locks.update_one({"_id": dev}, {"$set": {"at": datetime.utcnow()}}, upsert=True)
+                await db.signup_age_locks.create_index("at", expireAfterSeconds=int(SIGNUP_AGE_LOCK.total_seconds()))
+            except Exception:
+                pass
+        raise
+    request.date_of_birth = datetime(dob.year, dob.month, dob.day)
+
+
 @router.post("/register", response_model=RegisterResponse)
 async def register(request: RegisterRequest, x_device_id: Optional[str] = Header(None, alias="X-Device-Id")):
     """Register a new user and return access token"""
@@ -422,6 +452,12 @@ async def register(request: RegisterRequest, x_device_id: Optional[str] = Header
     # Checked here as well as at OTP request time (runs before any DB access).
     if email:
         ensure_not_disposable_email(email)
+
+    # Jan 2027 (app 2.3.84, switch "signup_birthday" in the app): a birthday
+    # given at sign-up must be 13 or older. An under-13 refusal is remembered
+    # for the phone for a day, so trying again at once with another date fails
+    # too (like TikTok). Apps that send no birthday are unaffected.
+    await _signup_age_check(db, request, x_device_id)
 
     # "signup_names" switch: stray spaces around the username are dropped (the
     # 2.1.1 app sends it untrimmed, and keyboards add a space after a word).

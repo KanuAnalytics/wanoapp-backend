@@ -63,8 +63,8 @@ async def test_AG3_flagged_young_fixes_once_then_can_message(client, db):
 async def test_AG4_bad_dates_refused_and_adults_cant_use_it(client, db):
     await _on(db)
     _, kh = await make_user(db, date_of_birth=datetime(2016, 7, 7))
-    today = date.today()
-    for bad in ("", "nope", "2016-02-30", "07/07/1990", f"{today.year - 12}-01-01",
+    today = datetime.utcnow().date()   # the server's date (UTC), not this machine's
+    for bad in ("", "nope", "2016-02-30", "07/07/1990", f"{today.year - 12}-12-31",
                 f"{today.year + 1}-01-01", "1800-01-01", "1990-01-01T00:00:00"):
         r = await client.post(f"{A}/birthday", json={"birthday": bad}, headers=kh)
         assert r.status_code == 400, (bad, r.text)

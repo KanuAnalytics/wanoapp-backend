@@ -99,7 +99,13 @@ async def note_refused(db, user, path: str, status: int, reason: str):
 async def summary(db, days: int = 7, now: Optional[datetime] = None) -> dict:
     now = now or datetime.utcnow()
     since = now - timedelta(days=days)
-    attempts = await db.upload_attempts.find({"at": {"$gte": since}, "folder": {"$nin": list(SKIP_FOLDERS)}}).to_list(20000)
+    found = await db.upload_attempts.find({"at": {"$gte": since}, "folder": {"$nin": list(SKIP_FOLDERS)}}).to_list(20000)
+    # Jan 2027: the video editor's own uploads (the joined video of a stitch
+    # job, asked for without an account) are not a person's posting attempt.
+    # They were counted as "no post" even when the joined video was posted, so
+    # they are counted on their own below, against the stitch job's result.
+    joined = [a for a in found if a.get("anonymous") and a.get("editor")]
+    attempts = [a for a in found if not (a.get("anonymous") and a.get("editor"))]
     refusals = await db.post_refusals.find({"at": {"$gte": since}}).to_list(20000)
     by_user_ref = {}
     for r in refusals:
@@ -143,4 +149,21 @@ async def summary(db, days: int = 7, now: Optional[datetime] = None) -> dict:
                                          {"editor": 1}).to_list(20000)
     out["without_account"] = {"video_editor": sum(1 for a in anon if a.get("editor")),
                               "others": sum(1 for a in anon if not a.get("editor"))}
+    out["joined_videos"] = await _joined(db, joined)
     return out
+
+
+async def _joined(db, joined: list) -> dict:
+    """The editor's joined videos: how many became posts (their stitch job finished)."""
+    ids = [a["_id"] for a in joined]
+    posted = set()
+    if ids:
+        try:
+            async for j in db.pending_videos.find({"status": "completed", "result.stream_uid": {"$in": ids}},
+                                                  {"result.stream_uid": 1}):
+                posted.add((j.get("result") or {}).get("stream_uid"))
+        except Exception:
+            logger.warning("joined videos not matched", exc_info=True)
+    made = len(ids)
+    became = sum(1 for a in joined if a["_id"] in posted or a.get("posted_at"))
+    return {"made": made, "became_posts": became, "not_posts": made - became}
