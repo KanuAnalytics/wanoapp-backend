@@ -580,6 +580,16 @@ async def _purge_messages(db):
     return await messages.purge_messages(db)
 
 
+async def _celebration_stamps(db):
+    from app.services import celebrations
+    return await celebrations.award_post_stamps(db)
+
+
+async def _celebration_reminders(db):
+    from app.services import celebrations
+    return await celebrations.send_reminders(db)
+
+
 class GrowthLoop:
     def __init__(self):
         self._tasks: List[asyncio.Task] = []
@@ -612,7 +622,9 @@ class GrowthLoop:
                        asyncio.create_task(self._every(1800, _settle_invites, "settle_invites")),
                        asyncio.create_task(self._every(180, _mark_check, "mark_check")),
                        asyncio.create_task(self._every(600, _winback_email, "winback_email")),
-                       asyncio.create_task(self._every(1800, _winback_push, "winback_push"))]
+                       asyncio.create_task(self._every(1800, _winback_push, "winback_push")),
+                       asyncio.create_task(self._every(1800, _celebration_stamps, "celebration_stamps")),
+                       asyncio.create_task(self._every(900, _celebration_reminders, "celebration_reminders"))]
 
     async def stop(self):
         for t in self._tasks:

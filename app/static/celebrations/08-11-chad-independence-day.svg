@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 360 240" width="360" height="240" role="img" aria-label="Chad Independence Day"><defs><linearGradient id="w128g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#002664"/><stop offset="1" stop-color="#001538"/></linearGradient><pattern id="w128p" width="24.0" height="24.0" patternUnits="userSpaceOnUse"><path d="M0 24.0 L8.0 24.0 L8.0 16.0 L16.0 16.0 L16.0 8.0 L24.0 8.0 L24.0 0" fill="none" stroke="#FFF6E6" stroke-width="2"/></pattern></defs><rect width="360" height="240" fill="url(#w128g)"/><rect width="360" height="240" fill="url(#w128p)" opacity=".13"/><g transform="translate(140 22) scale(1.08)"><circle cx="100.0" cy="70.0" r="22.0" fill="#FECB00" /><path d="M20 190 L30 80 Q100 20 170 80 L180 190 L140 190 L136 110 Q100 70 64 110 L60 190Z" fill="#C1502E" /><path d="M30 80 Q100 20 170 80 Q100 40 30 80Z" fill="#FFF6E6" opacity=".25"/><rect x="-160.0" y="186.0" width="370.0" height="14.0" rx="0" fill="#FECB00" /></g><rect x="0" y="236" width="360" height="4" fill="#FECB00"/><rect x="14" y="14" width="58" height="44" rx="7" fill="#FFFFFF" opacity=".95"/><clipPath id="f128_fc"><rect x="16" y="16" width="54" height="40" rx="5"/></clipPath><g clip-path="url(#f128_fc)"><g transform="translate(16.000 16.000) scale(0.08438 0.08333)">
+  <g fill-rule="evenodd">
+    <path fill="#002664" d="M0 0h640v480H0z"/>
+    <path fill="#fecb00" d="M213.3 0H640v480H213.3z"/>
+    <path fill="#c60c30" d="M426.7 0H640v480H426.7z"/>
+  </g>
+</g></g></svg>

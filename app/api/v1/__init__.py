@@ -103,6 +103,8 @@ api_router.include_router(language_hop_router, prefix="/language-hop", tags=["la
 from app.api.v1.admin_site import router as admin_site_router  # noqa: E402
 api_router.include_router(admin_site_router, prefix="/admin/site", tags=["admin"])
 from app.api.v1.admin_tv import router as admin_tv_router  # noqa: E402
+from app.api.v1.celebrations import admin_router as celebrations_admin_router  # noqa: E402
+api_router.include_router(celebrations_admin_router, prefix="/admin/celebrations", tags=["admin"])
 api_router.include_router(admin_tv_router, prefix="/admin/tv", tags=["admin"])
 from app.api.v1.paid_creators import router as paid_creators_router  # noqa: E402
 api_router.include_router(paid_creators_router, prefix="/admin/paid-creators", tags=["admin"])
@@ -131,5 +133,7 @@ from app.api.v1.age import router as age_router  # noqa: E402
 api_router.include_router(age_router, prefix="/age", tags=["age"])
 from app.api.v1.whats_new import router as whats_new_router  # noqa: E402
 api_router.include_router(whats_new_router, prefix="/whats-new", tags=["whats new"])
+from app.api.v1.celebrations import router as celebrations_router  # noqa: E402
+api_router.include_router(celebrations_router, prefix="/celebrations", tags=["celebrations"])
 from app.api.v1.client_errors import router as client_errors_router  # noqa: E402
 api_router.include_router(client_errors_router, prefix="/client-errors", tags=["app health"])

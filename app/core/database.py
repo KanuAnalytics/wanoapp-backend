@@ -244,6 +244,9 @@ async def create_indexes():
         (d.announce_seen, [("at", 1)], {"expireAfterSeconds": 365 * 24 * 3600}),
         (d.announce_last, [("at", 1)], {"expireAfterSeconds": 3 * 24 * 3600}),
         (d.announcements, [("active", 1), ("starts_at", 1)], {}),
+        # Celebrations (app/services/celebrations.py)
+        (d.celebration_stamps, [("user_id", 1), ("at", -1)], {}),
+        (d.celebration_reminders, [("slug", 1), ("on", 1)], {}),
         (d.trending_snapshots, [("at", 1)], {"expireAfterSeconds": 3 * 24 * 3600, "name": "trending_snapshots_ttl"}),
 
         # User indexes

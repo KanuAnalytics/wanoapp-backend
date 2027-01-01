@@ -123,6 +123,8 @@ async def db(monkeypatch, calls):
 
     from app.services import trending
     trending.clear_cache()
+    from app.services import celebrations
+    celebrations.clear_cache()
     from app.services import creators
     creators.clear_cache()
     from app.services import for_you

@@ -133,7 +133,7 @@ $("logout").addEventListener("click", () => logout());
 
 const PAGES = [
   ["overview", "Overview"], ["payouts", "Payouts"], ["pool", "Cash pool"], ["creators", "Creators"], ["paidcreators", "Paid creators"], ["political", "Political posts"],
-  ["kampala", "Kampala growth"], ["whatsapp", "WhatsApp"], ["moderation", "Reported posts"], ["messagereports", "Reported messages"], ["quickreports", "Reported quick posts"], ["commentreports", "Reported comments"], ["safety", "Safety record"], ["mod", "Moderation"], ["staff", "Staff"], ["team", "Wano Team"], ["whatsnew", "What's new"], ["groups", "Groups"], ["hirejobs", "Hire jobs"], ["business", "Business & Promote"], ["bringin", "Creators coming over"], ["challenges", "Challenges"], ["feedcards", "Feed cards"], ["stores", "Installs by store"], ["picks", "Wano Picks"], ["studio", "Studio"], ["music", "Music library"], ["cities", "Cities"], ["categories", "Categories"], ["films", "Film submissions"], ["tvtitles", "Wano TV titles"], ["tvnumbers", "Wano TV numbers"], ["tvstrip", "Wano TV strip"], ["tvreports", "Wano TV owner reports"], ["siteenq", "Website enquiries"], ["sitemail", "Mailing list"], ["sitedel", "Account deletion"], ["flyers", "Local flyers"], ["places", "Places"], ["failedups", "Failed uploads"], ["switches", "Feature switches"], ["updates", "Force update"], ["speed", "Speed"], ["foryou", "For You report"], ["storage", "Video storage"], ["log", "Activity log"],
+  ["kampala", "Kampala growth"], ["whatsapp", "WhatsApp"], ["moderation", "Reported posts"], ["messagereports", "Reported messages"], ["quickreports", "Reported quick posts"], ["commentreports", "Reported comments"], ["safety", "Safety record"], ["mod", "Moderation"], ["staff", "Staff"], ["team", "Wano Team"], ["whatsnew", "What's new"], ["groups", "Groups"], ["hirejobs", "Hire jobs"], ["business", "Business & Promote"], ["bringin", "Creators coming over"], ["challenges", "Challenges"], ["celebrations", "Celebrations"], ["feedcards", "Feed cards"], ["stores", "Installs by store"], ["picks", "Wano Picks"], ["studio", "Studio"], ["music", "Music library"], ["cities", "Cities"], ["categories", "Categories"], ["films", "Film submissions"], ["tvtitles", "Wano TV titles"], ["tvnumbers", "Wano TV numbers"], ["tvstrip", "Wano TV strip"], ["tvreports", "Wano TV owner reports"], ["siteenq", "Website enquiries"], ["sitemail", "Mailing list"], ["sitedel", "Account deletion"], ["flyers", "Local flyers"], ["places", "Places"], ["failedups", "Failed uploads"], ["switches", "Feature switches"], ["updates", "Force update"], ["speed", "Speed"], ["foryou", "For You report"], ["storage", "Video storage"], ["log", "Activity log"],
 ];
 let current = "overview";
 const counts = {};
@@ -307,6 +307,7 @@ const FEATURES = {
   tv_loves: ["Wano TV: hearts", "A heart on each title, with the count. Needs the next app build."],
   tv_trailer_upload: ["Wano TV: upload trailers from Admin", "Admin only. Each title gets a Trailer box with \"Upload trailer to Cloudflare\": pick the trailer file, then press Check trailer; once Cloudflare has it ready, it becomes the title's trailer (link and length filled in). Trailers are public, like the ones on Spaces. The titles list shows \"no trailer\" for any title without one."],
   tv_film_premiere: ["Wano TV: films premiere by themselves", "Server only, every app version. A film set to Coming soon with an \"Automatic premiere (UTC)\" time goes Live by itself at that time, if nothing is missing (the Ready? column says ✓), and everyone who tapped Remind me gets the same notification as pressing Live. Series already do this. Off: films only go Live when someone presses Live."],
+  celebrations: ["Celebrations (app 2.3.84 build 265+)", "The celebrations calendar in the app: a Coming up row on Discover, a page for each celebration with its picture (it builds up day by day and moves on the day), greeting cards, reminders, lights by country and Passport stamps. Only entries ticked \"Showing in the app\" on the Celebrations page show. Stamp points are a grant (boosts only, never the cash pool), once per celebration, for a post still up after a day from a phone-verified account. Off: nothing shows and older apps never see it."],
   post_share_ask: ["After posting: share your video", "App 2.3.84 (build 264). When a creator's new video can be watched, a card says \"Your video is live\" with Share to Status and Send on WhatsApp, showing only the shares that work for them (Status: adults with a known birthday; link: 16+). Only for their own new posts, once each."],
   data_meter: ["Data meter in Settings", "App 2.3.84 (build 262). Settings > Data shows \"Videos used about N MB today\": an estimate from seconds watched times the quality played, kept on the phone and never sent. Resets at midnight."],
   slim_upload: ["Smaller uploads on slow mobile data", "App 2.3.84 (build 262), with upload_early on. On mobile data, a video post is made 540p at 1.5 Mbps (instead of 720p at 2.5 Mbps) when the phone's videos have been slow to start lately, or when the post would be over 12 MB even at 720p. Posts that never finished averaged 15 MB."],
@@ -2047,6 +2048,126 @@ const RENDER = {
         el("div", { class: "card" }, el("h3", { text: "Categories now" }),
           el("div", { class: "small muted", text: "Adding one is a small server change: ask Claude." }),
           ...r.categories.map((c) => el("div", { text: c.label })))));
+  },
+
+  async celebrations(main, openSlug) {
+    const r = await api("GET", "/admin/celebrations");
+    const LANGS = [["en", "English"], ["fr", "French"], ["pt", "Portuguese"], ["es", "Spanish"], ["sw", "Kiswahili"], ["ha", "Hausa"],
+      ["yo", "Yoruba"], ["ig", "Igbo"], ["tw", "Twi"], ["lg", "Luganda"], ["zu", "isiZulu"], ["am", "Amharic"], ["so", "Somali"], ["ar", "Arabic"]];
+    const KINDS = ["national", "faith", "culture", "community", "diaspora", "global"];
+    const today = new Date().toISOString().slice(0, 10);
+    const soon = new Date(Date.now() + 45 * 864e5).toISOString().slice(0, 10);
+    const items = r.items;
+    const needs = (c) => c.date >= today && c.date <= soon && !c.paused && (!c.ready || !c.settled);
+    const ready = items.filter((c) => c.ready && !c.paused).length;
+    counts.celebrations = items.filter(needs).length; drawNav();
+    const MONTHS = ["All months", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    const month = el("select", {}, ...MONTHS.map((m, i) => el("option", { value: i, text: m })));
+    const show = el("select", {}, el("option", { value: "all", text: "Everything" }), el("option", { value: "needs", text: "Needs attention (next 45 days)" }),
+      el("option", { value: "ready", text: "Showing in the app" }), el("option", { value: "guess", text: "Date not confirmed yet" }));
+    const find = el("input", { type: "text", placeholder: "Search a name, #tag or country code", maxlength: 60 });
+    const list = el("tbody");
+    const editor = el("div");
+    const badge = (t, cls) => el("span", { class: "pill " + (cls || ""), style: "margin-right: 4px;", text: t });
+    const dateText = (c) => c.days > 1 ? `${c.date} · ${c.days} days` : c.date;
+
+    function draw() {
+      const m = Number(month.value), q = find.value.trim().toLowerCase().replace(/^#/, "");
+      const rows = items.filter((c) => (!m || Number(c.date.slice(5, 7)) === m)
+        && (show.value !== "needs" || needs(c)) && (show.value !== "ready" || (c.ready && !c.paused))
+        && (show.value !== "guess" || !c.settled)
+        && (!q || c.title.toLowerCase().includes(q) || (c.hashtag || "").toLowerCase().includes(q) || (c.countries || []).some((x) => x.toLowerCase() === q)));
+      list.replaceChildren(...rows.map((c) => el("tr", {},
+        el("td", { style: "width: 84px;" }, c.art ? el("img", { src: c.art, alt: "", loading: "lazy", width: 72, height: 48, style: "border-radius: 6px; display: block;" }) : null),
+        el("td", {}, el("div", { style: "font-weight: 600;", text: c.title }),
+          el("div", { class: "small muted", text: `${dateText(c)} · #${c.hashtag} · ${(c.countries || []).join(" ") || "everyone"}` }),
+          el("div", { style: "margin-top: 4px;" },
+            c.paused ? badge("Paused", "red") : c.ready ? badge("Showing", "green") : badge("Hidden", "grey"),
+            c.settled ? null : badge(c.date_is === "moon" ? "Moon date: confirm" : "Date: confirm", "amber"),
+            c.adult_shelf ? badge("Adults' posts only") : null,
+            (c.greetings || {}).en ? null : badge("No English greeting", "amber"))),
+        el("td", { style: "text-align: right;" }, el("button", { class: "btn small secondary", text: "Edit", onclick: () => edit(c) })))));
+      if (!rows.length) list.replaceChildren(el("tr", {}, el("td", { colspan: 3 }, el("div", { class: "empty", text: "Nothing matches." }))));
+    }
+
+    function edit(c) {
+      const f = {
+        title: el("input", { type: "text", value: c.title, maxlength: 80 }),
+        date: el("input", { type: "date", value: c.date }),
+        days: el("input", { type: "number", min: 1, max: 62, value: c.days || 1, style: "width: 90px;" }),
+        date_is: el("select", {}, ...[["fixed", "Fixed date"], ["moon", "Moon date (confirm near the day)"], ["confirm", "Confirm near the day"]]
+          .map(([v, t]) => el("option", { value: v, text: t, selected: c.date_is === v }))),
+        confirmed: el("input", { type: "checkbox", checked: !!c.confirmed }),
+        kind: el("select", {}, ...KINDS.map((k) => el("option", { value: k, text: k, selected: c.kind === k }))),
+        countries: el("input", { type: "text", value: (c.countries || []).join(" "), placeholder: "UG KE NG (empty = everyone)" }),
+        hashtag: el("input", { type: "text", value: c.hashtag || "", maxlength: 30 }),
+        challenge_id: el("input", { type: "text", value: c.challenge_id || "", placeholder: "Challenge id (optional)" }),
+        note: el("textarea", { rows: 3, maxlength: 300 }, c.note || ""),
+        ready: el("input", { type: "checkbox", checked: !!c.ready }),
+        paused: el("input", { type: "checkbox", checked: !!c.paused }),
+        adult_shelf: el("input", { type: "checkbox", checked: !!c.adult_shelf }),
+        faith: el("input", { type: "checkbox", checked: !!c.faith }),
+      };
+      const greet = Object.fromEntries(LANGS.map(([k]) => [k, el("input", { type: "text", maxlength: 120, value: (c.greetings || {})[k] || "" })]));
+      const check = (label, box, hint) => el("label", { class: "field", style: "display: flex; gap: 8px; align-items: flex-start;" }, box,
+        el("span", {}, label, hint ? el("div", { class: "small muted", text: hint }) : null));
+      const field = (label, input) => el("label", { class: "field" }, el("span", { text: label }), input);
+      const save = async (btn) => {
+        // Send only what changed, so an untouched "confirmed" never re-confirms a moved date.
+        const now = {
+          title: f.title.value.trim(), date: f.date.value, days: Number(f.days.value), date_is: f.date_is.value,
+          confirmed: f.confirmed.checked, kind: f.kind.value, hashtag: f.hashtag.value.trim().replace(/^#/, ""),
+          countries: f.countries.value.toUpperCase().split(/[\s,]+/).filter(Boolean),
+          challenge_id: f.challenge_id.value.trim() || null, note: f.note.value.trim(),
+          ready: f.ready.checked, paused: f.paused.checked, adult_shelf: f.adult_shelf.checked, faith: f.faith.checked,
+          greetings: Object.fromEntries(LANGS.map(([k]) => [k, greet[k].value.trim()]).filter(([, v]) => v)),
+        };
+        const was = { ...c, countries: c.countries || [], greetings: c.greetings || {}, note: c.note || "", challenge_id: c.challenge_id || null };
+        const body = {};
+        for (const k of Object.keys(now)) if (JSON.stringify(now[k]) !== JSON.stringify(k === "countries" ? [...was[k]].sort() : was[k])) body[k] = now[k];
+        if (body.countries) body.countries.sort();
+        if (JSON.stringify(body.countries) === JSON.stringify([...was.countries].sort())) delete body.countries;
+        if (!Object.keys(body).length) { toast("Nothing changed"); return; }
+        if (body.ready === true && !(await confirmBox("Show this celebration?", `${now.title} will show in the app (with Celebrations switched on) from 45 days before ${now.date}.`, "Show it"))) return;
+        const out = await act(btn, () => api("PUT", `/admin/celebrations/${encodeURIComponent(c.slug)}`, body), "Saved");
+        if (out) RENDER.celebrations(main, c.slug);
+      };
+      editor.replaceChildren(el("div", { class: "card" },
+        el("div", { style: "display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap;" },
+          c.art ? el("img", { src: c.art, alt: "", width: 240, height: 160, style: "border-radius: 10px;" }) : null,
+          el("div", { style: "flex: 1; min-width: 260px;" }, el("h3", { text: c.title }),
+            el("div", { class: "small muted", text: c.settled ? "Date is settled: reminders go out." : "Date not confirmed: the app says \"expected\" and sends no reminders until you tick Confirmed." }))),
+        el("div", { class: "two" },
+          el("div", {},
+            field("Name", f.title), field("First day", f.date), field("How many days", f.days), field("Date", f.date_is),
+            check("Confirmed", f.confirmed, "Tick once the moon is sighted or the organisers announce the date. Moving the date un-ticks it."),
+            field("Kind", f.kind), field("Countries (empty shows it to everyone)", f.countries),
+            field("Hashtag (posts with it fill the page)", f.hashtag), field("Challenge (optional)", f.challenge_id), field("Picture description (read aloud to people using a screen reader)", f.note)),
+          el("div", {},
+            el("div", { class: "small muted", style: "margin-bottom: 8px;", text: "Greetings (the fixed words on greeting cards; English is needed before it can show; ask a native speaker for each language):" }),
+            ...LANGS.map(([k, n]) => field(n, greet[k])),
+            check("Showing in the app", f.ready, "Only with the Celebrations switch on. Shows from 45 days before."),
+            check("Paused", f.paused, "Hides it straight away, even if it's showing."),
+            check("Adults' posts only", f.adult_shelf, "For festivals where children are at the centre: only posts by known adults show on its page."),
+            check("Faith day (no flag)", f.faith))),
+        el("div", { style: "display: flex; gap: 8px;" },
+          el("button", { class: "btn", text: "Save", onclick: (e) => save(e.target) }),
+          el("button", { class: "btn secondary", text: "Close", onclick: () => editor.replaceChildren() }))));
+      editor.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    month.onchange = draw; show.onchange = draw; find.oninput = draw;
+    main.replaceChildren(...head("Celebrations", `${num(items.length)} celebrations · ${num(ready)} showing in the app (when the Celebrations switch is on). Each starts hidden: add the English greeting, check the date, then tick Showing.`),
+      items.length ? null : el("div", { class: "card" }, el("p", { text: "The 2027 list isn't loaded yet." }),
+        el("button", { class: "btn", text: "Load the 2027 list (all hidden)", onclick: async (e) => {
+          const out = await act(e.target, () => api("POST", "/admin/celebrations/import"));
+          if (out) { toast(`Loaded ${out.added} (all hidden)`); RENDER.celebrations(main); }
+        } })),
+      editor,
+      el("div", { class: "card" }, el("div", { style: "display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;" }, month, show, find),
+        el("table", {}, list)));
+    draw();
+    if (openSlug) { const c = items.find((x) => x.slug === openSlug); if (c) edit(c); }
   },
 
   async cities(main) {

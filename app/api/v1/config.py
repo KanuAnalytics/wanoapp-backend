@@ -221,7 +221,9 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 # Jan 2027, app 2.3.84: Settings > Data shows about how much video data Wano used today
                 "data_meter",
                 # Jan 2027, Admin only: upload a title's trailer straight to Cloudflare from Wano TV titles
-                "tv_trailer_upload")
+                "tv_trailer_upload",
+                # Jan 2027, app 2.3.85 (build 265)
+                "celebrations")
 
 
 @router.get("/features")
