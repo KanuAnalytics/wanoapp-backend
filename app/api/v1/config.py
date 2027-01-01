@@ -205,7 +205,19 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 # New and Trending for strangers; their followers still see them
                 "teen_reach",
                 # Jan 2027, app 2.3.84: sign-up asks for a birthday (13+, like TikTok and Instagram)
-                "signup_birthday")
+                "signup_birthday",
+                # Jan 2027, app 2.3.84: the first video of a launch starts faster (warm-up + smaller first copy)
+                "quick_first",
+                # Jan 2027, app 2.3.84: Android lets go of pictures in memory when Wano goes to the background
+                "lean_memory",
+                # Jan 2027, app 2.3.84: the code screen says to check Spam and confirms a resend
+                "code_help",
+                # Jan 2027, app 2.3.84: "Choose from your files" in the upload gallery (Android 8/9, empty gallery)
+                "picker_help",
+                # Jan 2027, app 2.3.84: 540p uploads on slow mobile data or for big posts (with upload_early)
+                "slim_upload",
+                # Jan 2027, app 2.3.84: Settings > Data shows about how much video data Wano used today
+                "data_meter")
 
 
 @router.get("/features")
