@@ -307,7 +307,7 @@ const FEATURES = {
   tv_loves: ["Wano TV: hearts", "A heart on each title, with the count. Needs the next app build."],
   tv_trailer_upload: ["Wano TV: upload trailers from Admin", "Admin only. Each title gets a Trailer box with \"Upload trailer to Cloudflare\": pick the trailer file, then press Check trailer; once Cloudflare has it ready, it becomes the title's trailer (link and length filled in). Trailers are public, like the ones on Spaces. The titles list shows \"no trailer\" for any title without one."],
   tv_film_premiere: ["Wano TV: films premiere by themselves", "Server only, every app version. A film set to Coming soon with an \"Automatic premiere (UTC)\" time goes Live by itself at that time, if nothing is missing (the Ready? column says ✓), and everyone who tapped Remind me gets the same notification as pressing Live. Series already do this. Off: films only go Live when someone presses Live."],
-  celebrations: ["Celebrations (app 2.3.84 build 265+)", "The celebrations calendar in the app: a Coming up row on Discover, a page for each celebration with its picture (it builds up day by day and moves on the day), greeting cards, reminders, lights by country and Passport stamps. Only entries ticked \"Showing in the app\" on the Celebrations page show. Stamp points are a grant (boosts only, never the cash pool), once per celebration, for a post still up after a day from a phone-verified account. Off: nothing shows and older apps never see it."],
+  celebrations: ["Celebrations (app 2.3.84 build 265+)", "The celebrations calendar in the app: a Coming up row on Discover, a page for each celebration with its picture (it builds up day by day and moves on the day), greeting cards, reminders, lights by country and Passport stamps. Each celebration comes on by itself as its date gets near (Coming up: 45 days ahead) with a ready-made English greeting; the team can pause any one on the Celebrations page. Stamp points are a grant (boosts only, never the cash pool), once per celebration, for a post still up after a day from a phone-verified account. Off: nothing shows and older apps never see it."],
   post_share_ask: ["After posting: share your video", "App 2.3.84 (build 264). When a creator's new video can be watched, a card says \"Your video is live\" with Share to Status and Send on WhatsApp, showing only the shares that work for them (Status: adults with a known birthday; link: 16+). Only for their own new posts, once each."],
   data_meter: ["Data meter in Settings", "App 2.3.84 (build 262). Settings > Data shows \"Videos used about N MB today\": an estimate from seconds watched times the quality played, kept on the phone and never sent. Resets at midnight."],
   slim_upload: ["Smaller uploads on slow mobile data", "App 2.3.84 (build 262), with upload_early on. On mobile data, a video post is made 540p at 1.5 Mbps (instead of 720p at 2.5 Mbps) when the phone's videos have been slow to start lately, or when the post would be over 12 MB even at 720p. Posts that never finished averaged 15 MB."],
@@ -2058,14 +2058,16 @@ const RENDER = {
     const today = new Date().toISOString().slice(0, 10);
     const soon = new Date(Date.now() + 45 * 864e5).toISOString().slice(0, 10);
     const items = r.items;
-    const needs = (c) => c.date >= today && c.date <= soon && !c.paused && (!c.ready || !c.settled);
-    const ready = items.filter((c) => c.ready && !c.paused).length;
+    const endOf = (c) => new Date(Date.parse(c.date + "T00:00:00Z") + ((c.days || 1) - 1) * 864e5).toISOString().slice(0, 10);
+    const live = (c) => !c.paused && c.date <= soon && endOf(c) >= today;      // in Coming up now, or on today
+    const needs = (c) => live(c) && !c.settled;
+    const ready = items.filter(live).length;
     counts.celebrations = items.filter(needs).length; drawNav();
     const MONTHS = ["All months", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-    const month = el("select", {}, ...MONTHS.map((m, i) => el("option", { value: i, text: m })));
-    const show = el("select", {}, el("option", { value: "all", text: "Everything" }), el("option", { value: "needs", text: "Needs attention (next 45 days)" }),
-      el("option", { value: "ready", text: "Showing in the app" }), el("option", { value: "guess", text: "Date not confirmed yet" }));
-    const find = el("input", { type: "text", placeholder: "Search a name, #tag or country code", maxlength: 60 });
+    const month = el("select", { style: "width: auto;" }, ...MONTHS.map((m, i) => el("option", { value: i, text: m })));
+    const show = el("select", { style: "width: auto;" }, el("option", { value: "all", text: "Everything" }), el("option", { value: "needs", text: "Needs attention (next 45 days)" }),
+      el("option", { value: "ready", text: "Showing now (next 45 days)" }), el("option", { value: "guess", text: "Date not confirmed yet" }));
+    const find = el("input", { type: "text", placeholder: "Search a name, #tag or country code", maxlength: 60, style: "flex: 1; min-width: 200px;" });
     const list = el("tbody");
     const editor = el("div");
     const badge = (t, cls) => el("span", { class: "pill " + (cls || ""), style: "margin-right: 4px;", text: t });
@@ -2074,7 +2076,7 @@ const RENDER = {
     function draw() {
       const m = Number(month.value), q = find.value.trim().toLowerCase().replace(/^#/, "");
       const rows = items.filter((c) => (!m || Number(c.date.slice(5, 7)) === m)
-        && (show.value !== "needs" || needs(c)) && (show.value !== "ready" || (c.ready && !c.paused))
+        && (show.value !== "needs" || needs(c)) && (show.value !== "ready" || live(c))
         && (show.value !== "guess" || !c.settled)
         && (!q || c.title.toLowerCase().includes(q) || (c.hashtag || "").toLowerCase().includes(q) || (c.countries || []).some((x) => x.toLowerCase() === q)));
       list.replaceChildren(...rows.map((c) => el("tr", {},
@@ -2082,10 +2084,11 @@ const RENDER = {
         el("td", {}, el("div", { style: "font-weight: 600;", text: c.title }),
           el("div", { class: "small muted", text: `${dateText(c)} · #${c.hashtag} · ${(c.countries || []).join(" ") || "everyone"}` }),
           el("div", { style: "margin-top: 4px;" },
-            c.paused ? badge("Paused", "red") : c.ready ? badge("Showing", "green") : badge("Hidden", "grey"),
+            c.paused ? badge("Paused", "red") : live(c) ? badge("Showing now", "green") : endOf(c) < today ? badge("Over", "grey")
+              : badge("Comes on " + new Date(Date.parse(c.date + "T00:00:00Z") - 45 * 864e5).toISOString().slice(0, 10), "grey"),
             c.settled ? null : badge(c.date_is === "moon" ? "Moon date: confirm" : "Date: confirm", "amber"),
             c.adult_shelf ? badge("Adults' posts only") : null,
-            (c.greetings || {}).en ? null : badge("No English greeting", "amber"))),
+            null)),
         el("td", { style: "text-align: right;" }, el("button", { class: "btn small secondary", text: "Edit", onclick: () => edit(c) })))));
       if (!rows.length) list.replaceChildren(el("tr", {}, el("td", { colspan: 3 }, el("div", { class: "empty", text: "Nothing matches." }))));
     }
@@ -2103,7 +2106,6 @@ const RENDER = {
         hashtag: el("input", { type: "text", value: c.hashtag || "", maxlength: 30 }),
         challenge_id: el("input", { type: "text", value: c.challenge_id || "", placeholder: "Challenge id (optional)" }),
         note: el("textarea", { rows: 3, maxlength: 300 }, c.note || ""),
-        ready: el("input", { type: "checkbox", checked: !!c.ready }),
         paused: el("input", { type: "checkbox", checked: !!c.paused }),
         adult_shelf: el("input", { type: "checkbox", checked: !!c.adult_shelf }),
         faith: el("input", { type: "checkbox", checked: !!c.faith }),
@@ -2119,7 +2121,7 @@ const RENDER = {
           confirmed: f.confirmed.checked, kind: f.kind.value, hashtag: f.hashtag.value.trim().replace(/^#/, ""),
           countries: f.countries.value.toUpperCase().split(/[\s,]+/).filter(Boolean),
           challenge_id: f.challenge_id.value.trim() || null, note: f.note.value.trim(),
-          ready: f.ready.checked, paused: f.paused.checked, adult_shelf: f.adult_shelf.checked, faith: f.faith.checked,
+          paused: f.paused.checked, adult_shelf: f.adult_shelf.checked, faith: f.faith.checked,
           greetings: Object.fromEntries(LANGS.map(([k]) => [k, greet[k].value.trim()]).filter(([, v]) => v)),
         };
         const was = { ...c, countries: c.countries || [], greetings: c.greetings || {}, note: c.note || "", challenge_id: c.challenge_id || null };
@@ -2128,7 +2130,7 @@ const RENDER = {
         if (body.countries) body.countries.sort();
         if (JSON.stringify(body.countries) === JSON.stringify([...was.countries].sort())) delete body.countries;
         if (!Object.keys(body).length) { toast("Nothing changed"); return; }
-        if (body.ready === true && !(await confirmBox("Show this celebration?", `${now.title} will show in the app (with Celebrations switched on) from 45 days before ${now.date}.`, "Show it"))) return;
+        if (body.paused === true && !(await confirmBox("Pause this celebration?", `${now.title} disappears from the app straight away, with its page, reminders and stamps.`, "Pause it", true))) return;
         const out = await act(btn, () => api("PUT", `/admin/celebrations/${encodeURIComponent(c.slug)}`, body), "Saved");
         if (out) RENDER.celebrations(main, c.slug);
       };
@@ -2144,10 +2146,9 @@ const RENDER = {
             field("Kind", f.kind), field("Countries (empty shows it to everyone)", f.countries),
             field("Hashtag (posts with it fill the page)", f.hashtag), field("Challenge (optional)", f.challenge_id), field("Picture description (read aloud to people using a screen reader)", f.note)),
           el("div", {},
-            el("div", { class: "small muted", style: "margin-bottom: 8px;", text: "Greetings (the fixed words on greeting cards; English is needed before it can show; ask a native speaker for each language):" }),
+            el("div", { class: "small muted", style: "margin-bottom: 8px;", text: `Greetings: the fixed words on greeting cards and reminders. Empty English uses the ready-made one: "${c.greeting_default || c.title}". Other languages fall back to English; ask a native speaker for each.` }),
             ...LANGS.map(([k, n]) => field(n, greet[k])),
-            check("Showing in the app", f.ready, "Only with the Celebrations switch on. Shows from 45 days before."),
-            check("Paused", f.paused, "Hides it straight away, even if it's showing."),
+            check("Paused", f.paused, "Hides it from the app straight away. Untick to bring it back."),
             check("Adults' posts only", f.adult_shelf, "For festivals where children are at the centre: only posts by known adults show on its page."),
             check("Faith day (no flag)", f.faith))),
         el("div", { style: "display: flex; gap: 8px;" },
@@ -2157,15 +2158,19 @@ const RENDER = {
     }
 
     month.onchange = draw; show.onchange = draw; find.oninput = draw;
-    main.replaceChildren(...head("Celebrations", `${num(items.length)} celebrations · ${num(ready)} showing in the app (when the Celebrations switch is on). Each starts hidden: add the English greeting, check the date, then tick Showing.`),
-      items.length ? null : el("div", { class: "card" }, el("p", { text: "The 2027 list isn't loaded yet." }),
-        el("button", { class: "btn", text: "Load the 2027 list (all hidden)", onclick: async (e) => {
+    main.replaceChildren(...head("Celebrations", `${num(items.length)} celebrations · ${num(ready)} showing now. Each comes on by itself 45 days before its date, with a ready-made English greeting. Confirm moon dates when they're announced; pause any one to hide it.`),
+      ...(items.length ? [] : [el("div", { class: "card" }, el("p", { text: "The 2027 list isn't loaded yet." }),
+        el("button", { class: "btn", text: "Load the 2027 list", onclick: async (e) => {
           const out = await act(e.target, () => api("POST", "/admin/celebrations/import"));
-          if (out) { toast(`Loaded ${out.added} (all hidden)`); RENDER.celebrations(main); }
-        } })),
+          if (out) { toast(`Loaded ${out.added}`); RENDER.celebrations(main); }
+        } }))]),
       editor,
       el("div", { class: "card" }, el("div", { style: "display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;" }, month, show, find),
-        el("table", {}, list)));
+        el("table", {}, list),
+        el("div", { style: "margin-top: 12px;" }, el("button", { class: "btn small secondary", text: "Update from the 2027 list", onclick: async (e) => {
+          const out = await act(e.target, () => api("POST", "/admin/celebrations/import"));
+          if (out) { toast(`Added ${out.added}, ready-made greetings for ${out.filled}. Nothing you edited changed.`); RENDER.celebrations(main); }
+        } }))));
     draw();
     if (openSlug) { const c = items.find((x) => x.slug === openSlug); if (c) edit(c); }
   },

@@ -115,7 +115,12 @@ async def test_CE3_import_never_overwrites_the_teams_edits(client, db):
     assert again["added"] == 0
     row = await db.celebrations.find_one({"_id": SLUG})
     assert row["title"] == "Timkat (Epiphany)" and row["hashtag"] == "TimkatLive"
-    assert row["ready"] is False                                    # imported entries start hidden
+    assert row["greeting_default"] == "Happy Timkat!" and row["greetings"] == {}
+    await db.celebrations.update_one({"_id": "06-03-uganda-martyrs-day"}, {"$unset": {"greeting_default": 1}})
+    await db.celebrations.update_one({"_id": SLUG}, {"$set": {"greeting_default": "Team wording"}})
+    again = await _import(client, ah)
+    assert again["added"] == 0 and again["filled"] == 1                              # fills only what's missing
+    assert (await db.celebrations.find_one({"_id": SLUG}))["greeting_default"] == "Team wording"
 
 
 async def test_CE4_only_admins_and_only_clean_values(client, db):
@@ -128,7 +133,7 @@ async def test_CE4_only_admins_and_only_clean_values(client, db):
     bad = [{"hashtag": "ti.*"}, {"hashtag": "#a"}, {"hashtag": "x" * 31}, {"countries": ["Uganda"]},
            {"countries": ["ug", "<b>"]}, {"greetings": {"english": "hi"}}, {"date": "19/01/2027"}, {"days": 0},
            {"days": 100}, {"kind": "party"}, {"date_is": "soon"}, {"challenge_id": str(ObjectId())},
-           {"ready": True}, {"unknown": 1}]
+           {"unknown": 1}]
     for b in bad:
         r = await client.put(f"{A}/{SLUG}", json=b, headers=ah)
         assert r.status_code in (400, 422), (b, r.text)
@@ -140,21 +145,43 @@ async def test_CE4_only_admins_and_only_clean_values(client, db):
     assert (await client.put(f"{A}/no-such", json={"title": "x"}, headers=ah)).status_code == 404
 
 
-async def test_CE5_nothing_shows_until_ready_and_not_paused(client, db):
+async def test_CE5_each_comes_on_by_itself_as_its_date_nears_and_pause_hides_it(client, db):
     await _on(db)
     ah = await _admin(db)
     await _import(client, ah)
     today = date.today()
-    await client.put(f"{A}/{SLUG}", json={"date": _iso(today + timedelta(days=3))}, headers=ah)
+    await db.celebrations.update_many({}, {"$set": {"date": "2029-01-01"}})          # everything far away
     _, h = await make_user(db, localization={"country": "et"})
     assert (await client.get(f"{C}/upcoming", headers=h)).json()["items"] == []
-    assert (await client.get(f"{C}/{SLUG}", headers=h)).status_code == 404
-    await _ready(client, ah)
+    await client.put(f"{A}/{SLUG}", json={"date": _iso(today + timedelta(days=46))}, headers=ah)
+    assert (await client.get(f"{C}/upcoming", headers=h)).json()["items"] == []        # not yet
+    allr = (await client.get(f"{C}/upcoming", params={"all": True, "limit": 250}, headers=h)).json()["items"]
+    assert [i["slug"] for i in allr] == [SLUG]                                          # but in the year's calendar
+    await client.put(f"{A}/{SLUG}", json={"date": _iso(today + timedelta(days=45))}, headers=ah)
     items = (await client.get(f"{C}/upcoming", headers=h)).json()["items"]
-    assert [i["slug"] for i in items] == [SLUG]
+    assert [i["slug"] for i in items] == [SLUG]                                         # comes on by itself
+    assert items[0]["greeting"] == "Happy Timkat!"                                      # with its ready-made greeting
+    assert (await client.get(f"{C}/{SLUG}", headers=h)).status_code == 200
     await client.put(f"{A}/{SLUG}", json={"paused": True}, headers=ah)
     assert (await client.get(f"{C}/upcoming", headers=h)).json()["items"] == []
     assert (await client.get(f"{C}/{SLUG}", headers=h)).status_code == 404
+    assert (await client.post(f"{C}/{SLUG}/stamp", json={"via": "greeting"}, headers=h)).status_code == 404
+    await client.put(f"{A}/{SLUG}", json={"paused": False}, headers=ah)
+    assert (await client.get(f"{C}/{SLUG}", headers=h)).status_code == 200
+    await client.put(f"{A}/{SLUG}", json={"date": _iso(today - timedelta(days=2))}, headers=ah)
+    assert (await client.get(f"{C}/upcoming", headers=h)).json()["items"] == []        # over: gone from Coming up
+
+
+async def test_CE5b_solemn_days_are_never_happy():
+    rows = {r["title"]: r["greeting_en"] for r in cel.seed_rows()}
+    for t in ("Uganda Martyrs Day", "Abolition of Slavery Day (Mauritius)", "Abolition Day (Martinique)",
+              "Abolition Day (Guadeloupe)", "Herero Day (Okahandja)", "Youth Day (South Africa)",
+              "Haiti Ancestors' Day (Jou Zansèt)", "Ramadan begins", "Grand Magal of Touba", "Mawlid"):
+        assert not rows[t].lower().startswith("happy"), (t, rows[t])
+    assert rows["Ghana Independence Day, 70th"] == "Happy 70th Independence Day, Ghana!"
+    assert rows["Nigeria Independence Day"] == "Happy Independence Day, Nigeria!"
+    for t, g in rows.items():
+        assert g and len(g) <= 60 and "(" not in g and "  " not in g, (t, g)
 
 
 async def test_CE6_countdown_and_build_up_in_every_time_zone():
@@ -199,6 +226,7 @@ async def test_CE8_coming_up_puts_your_country_first(client, db):
     ah = await _admin(db)
     await _import(client, ah)
     today = date.today()
+    await db.celebrations.update_many({}, {"$set": {"date": "2029-01-01"}})          # only these three near
     await _ready(client, ah, "01-19-timkat", date=_iso(today + timedelta(days=20)))
     await _ready(client, ah, "10-09-uganda-independence-day-65th", date=_iso(today + timedelta(days=30)))
     await _ready(client, ah, "12-31-new-year-s-eve", date=_iso(today + timedelta(days=2)))
@@ -284,7 +312,7 @@ async def test_CE11_greeting_stamp_once_no_points_and_only_in_its_window(client,
     _, h2 = await make_user(db)
     assert (await client.post(f"{C}/{SLUG}/stamp", json={"via": "greeting"}, headers=h2)).status_code == 409
     passport = (await client.get(f"{C}/passport", headers=h)).json()
-    assert passport["count"] == 1 and passport["total"] == 1 and passport["stamps"][0]["slug"] == SLUG
+    assert passport["count"] == 1 and passport["total"] == 210 and passport["stamps"][0]["slug"] == SLUG
 
 
 async def test_CE12_post_stamps_pay_once_never_into_the_cash_pool(client, db):

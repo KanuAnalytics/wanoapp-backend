@@ -52,7 +52,7 @@ ALL_DAYS = 400                # "See all"
 CITY_MIN = 5                  # adults from one city before the city is named
 LIGHTS_TTL = 300
 LIGHTS_BEFORE = timedelta(days=14)
-STAMP_POINTS = 25
+STAMP_POINTS = 10
 STAMP_AFTER = timedelta(hours=24)
 STAMP_WINDOW_BEFORE = timedelta(days=7)
 STAMP_WINDOW_AFTER = timedelta(days=3)
@@ -144,19 +144,22 @@ def state_of(c: dict, today: date) -> dict:
 # ------------------------------------------------------------------ what the app sees
 
 def _visible_filter() -> dict:
-    return {"ready": True, "paused": {"$ne": True}}
+    """Every celebration comes on by itself as its date gets near (Coming up: 45 days
+    ahead; See all: the whole year ahead). The team can only pause one."""
+    return {"paused": {"$ne": True}}
 
 
 def public(c: dict, today: date, lang: Optional[str] = None) -> dict:
     greetings = c.get("greetings") if isinstance(c.get("greetings"), dict) else {}
     lang = lang if isinstance(lang, str) and LANG.match(lang or "") else "en"
-    greeting = greetings.get(lang) or greetings.get("en")
+    default = c.get("greeting_default") if isinstance(c.get("greeting_default"), str) else None
+    greeting = greetings.get(lang) or greetings.get("en") or default or c["title"]
     return {
         "slug": c["_id"], "title": c["title"], "date": c["date"], "days": int(c.get("days") or 1),
         "kind": c.get("kind"), "countries": c.get("countries") or [], "flag": c.get("flag"),
         "hashtag": c.get("hashtag"), "art": f"/api/v1/celebrations/art/{c['art']}" if c.get("art") else None,
         "art_alt": c.get("note"), "greeting": greeting, "greeting_lang": lang if greetings.get(lang) else "en",
-        "greetings": {k: v for k, v in greetings.items() if isinstance(v, str)},
+        "greetings": {**({"en": default} if default else {}), **{k: v for k, v in greetings.items() if isinstance(v, str)}},
         "challenge_id": str(c["challenge_id"]) if c.get("challenge_id") else None,
         "faith": bool(c.get("faith")), "adult_shelf": bool(c.get("adult_shelf")),
         **state_of(c, today),
@@ -452,7 +455,7 @@ async def send_reminders(db, now: Optional[datetime] = None) -> int:
         u = await db.users.find_one({"_id": r["user_id"], "is_active": {"$ne": False}}, {"expo_push_tokens": 1})
         title = f"{c['title']} is tomorrow" if which == "eve" else f"Today: {c['title']}"
         g = c.get("greetings") if isinstance(c.get("greetings"), dict) else {}
-        body = g.get(r.get("lang") or "en") or g.get("en") or "Open Wano to celebrate"
+        body = g.get(r.get("lang") or "en") or g.get("en") or c.get("greeting_default") or "Open Wano to celebrate"
         for token in ((u or {}).get("expo_push_tokens") or [])[:5]:
             try:
                 await asyncio.to_thread(expo.send_push_message, token, body, {"celebration": c["_id"]}, title, None)
@@ -469,8 +472,10 @@ ADMIN_FIELDS = ("title", "date", "days", "date_is", "confirmed", "kind", "countr
 
 
 async def import_seed(db, admin_id: Optional[str] = None) -> dict:
-    """Adds entries that aren't there yet; never changes one the team has edited."""
-    added = 0
+    """Adds entries that aren't there yet, and gives any entry without one its ready-made
+    English greeting (greeting_default, used when the team hasn't written one). Never
+    changes anything the team has edited."""
+    added = filled = 0
     now = _utcnow()
     for r in seed_rows():
         doc = {"_id": r["slug"], "title": r["title"], "date": r["date"], "days": int(r.get("days") or 1),
@@ -478,14 +483,19 @@ async def import_seed(db, admin_id: Optional[str] = None) -> dict:
                "kind": r.get("kind"), "countries": r.get("countries") or [], "hashtag": r.get("hashtag"),
                "art": r.get("art"), "flag": r.get("flag"), "note": r.get("note"),
                "adult_shelf": bool(r.get("adult_shelf")), "faith": bool(r.get("faith")),
-               "greetings": {}, "challenge_id": None, "ready": False, "paused": False,
+               "greetings": {}, "greeting_default": r.get("greeting_en"), "challenge_id": None,
+               "ready": False, "paused": False,
                "created_at": now, "updated_at": now}
         try:
             await db.celebrations.insert_one(doc)
             added += 1
         except DuplicateKeyError:
-            pass
-    return {"added": added, "total": await db.celebrations.count_documents({})}
+            if r.get("greeting_en"):
+                res = await db.celebrations.update_one({"_id": r["slug"], "greeting_default": {"$exists": False}},
+                                                       {"$set": {"greeting_default": r["greeting_en"]}})
+                filled += res.modified_count
+    _lights_cache.clear()
+    return {"added": added, "filled": filled, "total": await db.celebrations.count_documents({})}
 
 
 def _admin_row(c: dict) -> dict:
@@ -494,6 +504,7 @@ def _admin_row(c: dict) -> dict:
     out["art"] = f"/api/v1/celebrations/art/{c['art']}" if c.get("art") else None
     out["challenge_id"] = str(c["challenge_id"]) if c.get("challenge_id") else None
     out["settled"] = settled(c)
+    out["greeting_default"] = c.get("greeting_default")
     return out
 
 
@@ -573,8 +584,6 @@ async def admin_save(db, admin_id: str, slug: str, body: dict) -> dict:
     if "note" in body:
         s["note"] = _clean(body["note"], 300)
     merged = {**c, **s}
-    if merged.get("ready") and not (merged.get("greetings") or {}).get("en"):
-        raise CelebrationError("bad", "Add at least the English greeting before marking it ready")
     moved = ("date" in s and s["date"] != c.get("date")) or ("date_is" in s and s["date_is"] != c.get("date_is", "fixed"))
     if moved and merged.get("date_is") != "fixed" and "confirmed" not in body:
         s["confirmed"] = False                          # a moved guessed date needs confirming again
