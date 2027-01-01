@@ -164,7 +164,8 @@ function head(title, sub) {
 const ACTION_TEXT = { none: "Nothing (just the message)", quick_post: "Make a quick post", wano_tv: "Wano TV",
   my_profile: "Their profile", settings: "Settings", categories: "Points categories", points: "Wano points",
   challenges: "Challenges (app 2.3.60+)", challenge: "One challenge (app 2.3.60+)",
-  show_me: "Show me (app 2.3.76+)", find_friends: "Find friends (app 2.3.76+)", groups: "Groups (app 2.3.76+)" };
+  show_me: "Show me (app 2.3.76+)", find_friends: "Find friends (app 2.3.76+)", groups: "Groups (app 2.3.76+)",
+  add_birthday: "Add birthday: opens the birthday picker (app 2.3.84 build 262+)" };
 const FEATURES = {
   hire: ["Hire a creator (app 2.3.82)", "Businesses and people post paid jobs (\"Film my restaurant, 50,000 UGX\"); only Hire-ready creators apply (they met the numbers in Hire jobs > Rules and Wano approved their 3-video show reel), and a job can be Pro only; the poster picks one and a chat opens; the creator links the video; the poster confirms and both rate each other. Only accounts 7+ days old with a phone number post; their first 3 jobs wait in Hire jobs. Jobs asking for fees, airtime, mobile money, phone numbers or links are refused. Wano never holds or moves the money."],
   business: ["Business accounts and plan (website + app 2.3.82)", "Businesses apply for a free business account (adults, 7+ days old, with a phone); staff approve each one in Business & Promote. With this on, posting a Hire job needs an approved business: the first job is free, more need the Business plan. Orders and payment happen on wanoafrica.com/business only (never prices in the app). Phase 1: the business pays the mobile money number set under Prices and types the transaction ID; staff confirm."],
@@ -1362,6 +1363,7 @@ const RENDER = {
         el("option", { value: "ios", text: "iPhone" })),
       adults: el("input", { type: "checkbox" }),
       returners: el("input", { type: "checkbox" }),
+      no_birthday: el("input", { type: "checkbox" }),
       file: el("input", { type: "file", accept: "image/jpeg,image/png,image/webp" }),
     };
     const preview = el("img", { style: "display:none; max-width: 180px; border-radius: 8px; margin-top: 6px;" });
@@ -1405,6 +1407,7 @@ const RENDER = {
       f.who.value = aud.who || "all"; f.countries.value = (aud.countries || []).join(", "); f.platform.value = aud.platform || "any";
       f.adults.checked = aud.teens === false;
       f.returners.checked = aud.returners === true;
+      f.no_birthday.checked = aud.no_birthday === true;
       f.ends.value = a && a.ends_at ? String(a.ends_at).slice(0, 16) : "";
       image = a ? a.image : null; preview.style.display = image ? "block" : "none"; preview.src = safeUrl(image) || "";
       pages.length = 0; pagesBox.replaceChildren();
@@ -1423,7 +1426,7 @@ const RENDER = {
       tip_key: f.tip_key.value.trim() || null, target: f.target.value.trim() || null,
       pages: f.style.value === "story" ? pages.map((p) => ({ title: p.t.value.trim(), body: p.b.value.trim(), alt: p.a.value.trim(), image: p.image })) : null,
       audience: { who: f.who.value, countries: f.countries.value.split(",").map((x) => x.trim()).filter(Boolean),
-        platform: f.platform.value, teens: !f.adults.checked, returners: f.returners.checked } });
+        platform: f.platform.value, teens: !f.adults.checked, returners: f.returners.checked, no_birthday: f.no_birthday.checked } });
     const save = el("button", { class: "btn", text: "Add announcement", onclick: async (e) => {
       const body = collect();
       if (body.active && !(await confirmBox("Send this out?", `"${body.title}"\nPeople see it the next time they open the app (one a day at most, once each)${body.feature ? ", while " + ((FEATURES[body.feature] || [body.feature])[0]) + " is on" : ""}. With What's new, visual on, it goes to staff first.`, "Send"))) return;
@@ -1454,6 +1457,7 @@ const RENDER = {
           el("label", { class: "field" }, el("span", { text: "Countries" }), f.countries),
           el("label", { class: "row", style: "gap: 8px; margin: 4px 0;" }, f.adults, el("span", { text: "Adults only (never to under-18s)" })),
           el("label", { class: "row", style: "gap: 8px; margin: 4px 0;" }, f.returners, el("span", { text: "Only people coming back after 30+ days away (\"welcome back\")" })),
+          el("label", { class: "row", style: "gap: 8px; margin: 4px 0;" }, f.no_birthday, el("span", { text: "Only people who haven't added a birthday (it disappears once they add one)" })),
           el("div", { class: "two", style: "gap: 10px;" },
             el("label", { class: "field" }, el("span", { text: "Ends (banners must)" }), f.ends),
             el("label", { class: "field" }, el("span", { text: "Update notes for version" }), f.version)),

@@ -72,8 +72,9 @@ def clean_audience(a) -> dict:
     platform = a.get("platform") if a.get("platform") in ("any", "android", "ios") else "any"
     teens = a.get("teens") is not False          # False: adults only (never sent to under-18s)
     returners = a.get("returners") is True       # only people back after 30+ days away (winback.py)
+    no_birthday = a.get("no_birthday") is True   # only accounts with no usable birthday (birthday_gate)
     return {"who": who, "countries": countries, "languages": langs, "platform": platform, "teens": teens,
-            "returners": returners}
+            "returners": returners, "no_birthday": no_birthday}
 
 
 def matches(aud: dict, user: Optional[dict], platform: Optional[str] = None, lang: Optional[str] = None) -> bool:
@@ -81,7 +82,11 @@ def matches(aud: dict, user: Optional[dict], platform: Optional[str] = None, lan
     aud = clean_audience(aud)
     if user is None:
         return aud["who"] in ("all", "viewers") and not aud["countries"] and aud["teens"] is True \
-            and not aud["returners"]
+            and not aud["returners"] and not aud["no_birthday"]
+    if aud["no_birthday"]:
+        from app.services import birthday_gate
+        if birthday_gate.usable(user.get("date_of_birth")):
+            return False
     if aud["returners"]:
         from app.services import winback
         if not winback.is_returner(user):
