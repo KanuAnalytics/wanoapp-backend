@@ -305,6 +305,7 @@ const FEATURES = {
   loop_cap: ["Stop after 3 loops", "A video plays 3 times, then pauses with the play button up (a tap plays 3 more). Each loop was downloaded and billed again: short clips were billed 1.46 full plays per view. Watch the For You report after turning it on. Needs app 2.3.43."],
   tv_age_gate: ["Wano TV: age ratings", "Titles rated above someone's age (16+, 18+…) are left out of Wano TV, History, the feed strip and downloads for accounts whose birthday makes them under that age. Unknown birthdays count as adult. Server only: works for every app version."],
   tv_loves: ["Wano TV: hearts", "A heart on each title, with the count. Needs the next app build."],
+  tv_trailer_upload: ["Wano TV: upload trailers from Admin", "Admin only. Each title gets a Trailer box with \"Upload trailer to Cloudflare\": pick the trailer file, then press Check trailer; once Cloudflare has it ready, it becomes the title's trailer (link and length filled in). Trailers are public, like the ones on Spaces. The titles list shows \"no trailer\" for any title without one."],
   tv_film_premiere: ["Wano TV: films premiere by themselves", "Server only, every app version. A film set to Coming soon with an \"Automatic premiere (UTC)\" time goes Live by itself at that time, if nothing is missing (the Ready? column says ✓), and everyone who tapped Remind me gets the same notification as pressing Live. Series already do this. Off: films only go Live when someone presses Live."],
   data_meter: ["Data meter in Settings", "App 2.3.84 (build 262). Settings > Data shows \"Videos used about N MB today\": an estimate from seconds watched times the quality played, kept on the phone and never sent. Resets at midnight."],
   slim_upload: ["Smaller uploads on slow mobile data", "App 2.3.84 (build 262), with upload_early on. On mobile data, a video post is made 540p at 1.5 Mbps (instead of 720p at 2.5 Mbps) when the phone's videos have been slow to start lately, or when the post would be over 12 MB even at 720p. Posts that never finished averaged 15 MB."],
@@ -1889,7 +1890,7 @@ const RENDER = {
         el("td", { text: STATUS[t.status] + (t.status === "coming_soon" && t.coming_at ? ` (${t.coming_at})` : "") + (t.status === "coming_soon" && t.premiere_at ? ` · goes Live ${t.premiere_at.slice(0, 16).replace("T", " ")} UTC` : "") }),
         el("td", { text: t.film === "cloudflare" ? "Cloudflare" : t.film === "spaces" ? "Spaces" : (t.episodes ? "In episodes" : "—") }),
         el("td", { text: String(t.captions) }),
-        el("td", { class: "small", text: tvWaitingForPremiere(t) ? "Scheduled" : t.problems.length ? `${t.problems.length} to fix` : "✓" }),
+        el("td", { class: "small", text: (tvWaitingForPremiere(t) ? "Scheduled" : t.problems.length ? `${t.problems.length} to fix` : "✓") + (t.has_trailer === false ? (t.trailer_pending ? " · trailer processing" : " · no trailer") : "") }),
         el("td", {}, el("button", { class: "btn small secondary", text: "Open", onclick: () => tvEditor(main, detail, t.id) }))))))
       : el("div", { class: "empty", text: "No titles yet." });
     main.replaceChildren(...head("Wano TV titles", "Add and edit what's on Wano TV. A new title starts Hidden; it can only go Live once everything the app needs is there. Films can be uploaded straight to Cloudflare from here, or keep using a film already on Spaces by pasting its master.m3u8 link."),
@@ -2855,6 +2856,7 @@ async function tvEditor(main, box, id) {
       tvWaitingForPremiere(t) ? el("p", {class:"small muted",text:"Scheduled: episodes unlock automatically at their release times."}) : t.problems.length ? el("ul", { class: "small", style: "color: #b42318; margin-top: 10px;" }, ...t.problems.map((p) => el("li", { text: p }))) : el("p", { class: "small muted", text: "Ready: the app can show this title." })));
 
     sections.push(filmCard(t, null, reload));
+    sections.push(trailerCard(t, reload));
 
     if (t.type === "series") sections.push(episodesCard(t, reload));
     else sections.push(partsCard(t));
@@ -2941,6 +2943,36 @@ function storyCard(t, reload) {
     el("p", { class: "small muted", text: "Link a challenge whose hashtag asks fans to post what happens next. The title then shows \"The next episode is yours\" while the challenge is live. When you pick a winner (must be 18+), add the post here: the title shows a winner banner. Entry rules must say Wano may use the winning video." }),
     el("div", { class: "row", style: "gap: 8px; flex-wrap: wrap;" }, ch, win,
       el("button", { class: "btn small", text: "Save", onclick: async (e) => { if (await act(e.target, () => api("PUT", `/admin/tv/titles/${t.id}/story`, { challenge_id: ch.value.trim() || null, winner_video_id: win.value.trim() || null }), "Saved")) reload(); } })));
+}
+
+// tv_trailer_upload: the trailer straight to Cloudflare. It becomes the trailer only
+// once Cloudflare says it's ready (Check trailer), so nothing broken ever shows.
+function trailerCard(t, reload) {
+  const tr = t.trailer || {};
+  const has = String(tr.video_url || "").startsWith("https://");
+  const status = el("div", { class: "small muted" });
+  const what = t.trailer_cf_uid ? "New trailer on Cloudflare: processing (press Check trailer)" : has ? `Trailer: ✓ (${tr.duration_seconds || "?"} s)` : "No trailer yet: viewers can't sample this title before watching";
+  const file = el("input", { type: "file", accept: "video/*,.mp4,.mov" });
+  const upload = el("button", { class: "btn small", text: "Upload trailer to Cloudflare", onclick: async (e) => {
+    const fl = file.files[0];
+    if (!fl) { toast("Pick the trailer file first", true); return; }
+    e.target.disabled = true;
+    try {
+      const up = await api("POST", `/admin/tv/titles/${t.id}/trailer`, { filename: fl.name, size: fl.size });
+      await tusUpload(up.upload_url, fl, (p) => { status.textContent = `Uploading the trailer… ${p}% (keep this tab open)`; });
+      status.textContent = "Uploaded. Cloudflare is preparing it: press Check trailer in a minute or two.";
+      toast("Trailer uploaded"); reload();
+    } catch (err) { status.textContent = ""; toast(err.message, true); }
+    finally { e.target.disabled = false; }
+  } });
+  const check = t.trailer_cf_uid ? el("button", { class: "btn small secondary", text: "Check trailer", onclick: async (e) => {
+    const out = await act(e.target, () => api("POST", `/admin/tv/titles/${t.id}/trailer/check`));
+    if (out) { toast(out.ready ? `Trailer ready (${out.duration_seconds || "?"} s) and added` : out.error ? `Cloudflare: ${out.error}` : `Still processing${out.pct ? " (" + out.pct + "%)" : ""}`); if (out.ready) reload(); }
+  } }) : null;
+  return el("div", { class: "card" }, el("h3", { text: "Trailer" }),
+    el("p", { class: has ? "small muted" : "small", style: has ? "" : "color: var(--danger, #b42318);", text: what }),
+    el("div", { class: "row", style: "gap: 8px; flex-wrap: wrap;" }, file, upload, check), status,
+    el("p", { class: "small muted", text: "Needs the tv_trailer_upload switch. The trailer link and length fill in by themselves once it's ready. It stays public, like trailers always are." }));
 }
 
 // Film, subtitles and offline copy, for a title (ep = null) or one episode.

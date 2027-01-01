@@ -305,6 +305,8 @@ def row(doc: dict) -> dict:
             "coming_at": doc.get("coming_at"), "premiere_at": doc.get("premiere_at"), "episodes": len(eps), "captions": len(doc.get("captions") or []),
             "film": "cloudflare" if tv_cf.valid_uid(doc.get("cf_uid")) else ("spaces" if doc.get("video_url") else ""),
             "downloadable": tv_more.downloadable(doc), "notified_at": doc.get("notified_at"),
+            "has_trailer": bool(str(((doc.get("trailer") or {}) if isinstance(doc.get("trailer"), dict) else {}).get("video_url") or "").startswith("https://")),
+            "trailer_pending": tv_cf.valid_uid(doc.get("trailer_cf_uid")),
             "problems": problems(doc)}
 
 
@@ -549,6 +551,46 @@ async def film_upload(db, title_id: str, ep_id: Optional[str], filename: str, si
     await _set_on(db, doc, ep_id, {"cf_uid": up["uid"], "video_url": up["video_url"], "cf_ready": False,
                                    "download_ready": False}, unset=["download_cf_uid"])
     return {"upload_url": up["upload_url"], "uid": up["uid"]}
+
+
+TRAILER_SWITCH = "tv_trailer_upload"
+
+
+async def trailer_upload(db, title_id: str, filename: str, size: int) -> dict:
+    """tv_trailer_upload: a public trailer straight to Cloudflare. It only replaces the
+    title's trailer once Cloudflare says it's ready (check_trailer), so a live title
+    never shows a trailer that can't play yet."""
+    await tv_more.require(db, TRAILER_SWITCH)
+    doc = await _get(db, title_id)
+    name = f"{doc.get('slug')}-trailer-{re.sub(r'[^A-Za-z0-9._-]', '', filename or '')[:60]}"
+    try:
+        up = await asyncio.to_thread(tv_cf.upload_url, name, size, True)
+    except tv_cf.CfError as e:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e))
+    await db.tv_titles.update_one({"_id": doc["_id"]}, {"$set": {"trailer_cf_uid": up["uid"]}})
+    return {"upload_url": up["upload_url"], "uid": up["uid"]}
+
+
+async def check_trailer(db, title_id: str) -> dict:
+    """Asks Cloudflare whether the uploaded trailer is ready; once it is, it becomes the trailer."""
+    await tv_more.require(db, TRAILER_SWITCH)
+    doc = await _get(db, title_id)
+    uid = doc.get("trailer_cf_uid")
+    if not tv_cf.valid_uid(uid):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "No trailer has been uploaded to Cloudflare")
+    try:
+        st = await asyncio.to_thread(tv_cf.status, uid)
+    except tv_cf.CfError as e:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e))
+    if st["ready"]:
+        await db.tv_titles.update_one({"_id": doc["_id"]}, {
+            "$set": {"trailer.video_url": tv_cf.MANIFEST.format(uid),
+                     "trailer.duration_seconds": st.get("duration_seconds") or 0,
+                     "updated_at": datetime.utcnow()},
+            "$unset": {"trailer_cf_uid": ""}})
+        tv_more.clear_cache()
+    return {"ready": st["ready"], "pct": st.get("pct"), "error": st.get("error"),
+            "duration_seconds": st.get("duration_seconds")}
 
 
 async def check_film(db, title_id: str, ep_id: Optional[str]) -> dict:

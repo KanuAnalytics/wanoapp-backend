@@ -38,6 +38,9 @@ TOKEN_TTL_SECONDS = 12 * 3600
 TOKEN_REUSE_SECONDS = 6 * 3600
 MAX_FILM_SECONDS = 6 * 3600
 MAX_FILM_BYTES = 30 * 1024 ** 3          # Stream's own limit is 30 GB
+# Trailers (tv_trailer_upload): public like the trailers on Spaces, so no signed links.
+MAX_TRAILER_SECONDS = 10 * 60
+MAX_TRAILER_BYTES = 4 * 1024 ** 3
 UID = re.compile(r"^[a-f0-9]{32}$")
 LANG = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$")
 
@@ -79,15 +82,18 @@ def _ok(r: requests.Response, what: str) -> dict:
     return data.get("result") or {}
 
 
-def upload_url(name: str, size: int) -> dict:
-    """A resumable (tus) upload for one film. {upload_url, uid}."""
-    if not isinstance(size, int) or size <= 0 or size > MAX_FILM_BYTES:
-        raise CfError("The film must be under 30 GB")
+def upload_url(name: str, size: int, trailer: bool = False) -> dict:
+    """A resumable (tus) upload for one film, or for a public trailer. {upload_url, uid}."""
+    limit, seconds = (MAX_TRAILER_BYTES, MAX_TRAILER_SECONDS) if trailer else (MAX_FILM_BYTES, MAX_FILM_SECONDS)
+    if not isinstance(size, int) or size <= 0 or size > limit:
+        raise CfError("The trailer must be under 4 GB" if trailer else "The film must be under 30 GB")
 
     def b64(s: str) -> str:
         return base64.b64encode(s.encode()).decode()
-    meta = ",".join([f"name {b64('wano-tv/' + name[:150])}", f"maxdurationseconds {b64(str(MAX_FILM_SECONDS))}",
-                     "requiresignedurls"])
+    parts = [f"name {b64('wano-tv/' + name[:150])}", f"maxdurationseconds {b64(str(seconds))}"]
+    if not trailer:
+        parts.append("requiresignedurls")
+    meta = ",".join(parts)
     r = _request("POST", "?direct_user=true", headers={"Tus-Resumable": "1.0.0", "Upload-Length": str(size),
                                                         "Upload-Metadata": meta})
     if r.status_code not in (200, 201):
@@ -107,7 +113,8 @@ def status(uid: str) -> dict:
     dur = res.get("duration")
     return {"ready": bool(res.get("readyToStream")), "state": st.get("state") or "",
             "pct": st.get("pctComplete"), "error": st.get("errorReasonText") or "",
-            "duration_minutes": int(round(dur / 60)) if isinstance(dur, (int, float)) and dur > 0 else None}
+            "duration_minutes": int(round(dur / 60)) if isinstance(dur, (int, float)) and dur > 0 else None,
+            "duration_seconds": int(round(dur)) if isinstance(dur, (int, float)) and dur > 0 else None}
 
 
 def token(uid: str, downloadable: bool = False, now: Optional[float] = None) -> str:

@@ -128,6 +128,19 @@ async def film(title_id: str, body: FileIn, episode: Optional[str] = EP, admin: 
     return out
 
 
+@router.post("/titles/{title_id}/trailer")
+async def trailer(title_id: str, body: FileIn, admin: str = Depends(require_admin)):
+    db = get_database()
+    out = await tv_admin.trailer_upload(db, title_id, body.filename, body.size)
+    await admin_log.record(db, admin, "tv_trailer_upload", {"title": title_id, "uid": out["uid"]})
+    return out
+
+
+@router.post("/titles/{title_id}/trailer/check")
+async def trailer_check(title_id: str, admin: str = Depends(require_admin)):
+    return await tv_admin.check_trailer(get_database(), title_id)
+
+
 @router.post("/titles/{title_id}/film/check")
 async def film_check(title_id: str, episode: Optional[str] = EP, admin: str = Depends(require_admin)):
     return await tv_admin.check_film(get_database(), title_id, episode)
