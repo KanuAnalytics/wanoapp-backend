@@ -168,11 +168,9 @@ def public(c: dict, today: date, lang: Optional[str] = None) -> dict:
 
 def _rank(c: dict, country: Optional[str]) -> int:
     cs = [x.upper() for x in c.get("countries") or []]
-    if country and country.upper() in cs:
-        return 0
-    if not cs:
-        return 1
-    return 2
+    """Coming up: the person's own country first; after that simply what's soonest,
+    whether it's for everyone or for another country (today before next month)."""
+    return 0 if country and country.upper() in cs else 1
 
 
 async def upcoming(db, user_id: str, tz: int = 0, lang: Optional[str] = None, limit: int = 3,

@@ -235,6 +235,15 @@ async def test_CE8_coming_up_puts_your_country_first(client, db):
     assert [i["slug"] for i in items] == ["10-09-uganda-independence-day-65th", "12-31-new-year-s-eve", "01-19-timkat"]
     everyone = (await client.get(f"{C}/upcoming", params={"all": True, "limit": 50}, headers=h)).json()["items"]
     assert [i["slug"] for i in everyone] == ["12-31-new-year-s-eve", "01-19-timkat", "10-09-uganda-independence-day-65th"]
+    # Someone elsewhere: what's happening today comes before a day for everyone next month.
+    await _ready(client, ah, "02-08-ramadan-begins", date=_iso(today + timedelta(days=38)))
+    await _ready(client, ah, "01-01-sudan-independence-day", date=_iso(today))
+    _, nowhere = await make_user(db, localization={})
+    items = (await client.get(f"{C}/upcoming", params={"limit": 3}, headers=nowhere)).json()["items"]
+    assert [i["slug"] for i in items] == ["01-01-sudan-independence-day", "12-31-new-year-s-eve", "01-19-timkat"]
+    _, sd = await make_user(db, localization={"country": "sd"})
+    items = (await client.get(f"{C}/upcoming", params={"limit": 2}, headers=sd)).json()["items"]
+    assert [i["slug"] for i in items] == ["01-01-sudan-independence-day", "12-31-new-year-s-eve"]
 
 
 async def _tag_post(db, uid, tag="Timkat", hours_ago=30, **kw):
