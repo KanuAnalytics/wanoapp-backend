@@ -999,6 +999,13 @@ async def make_status_file(video_id: str, current_user: str = Depends(get_curren
     return await _status_file(video_id, current_user)
 
 
+@router.get("/{video_id}/share-card")
+async def share_card(video_id: str, current_user: str = Depends(get_current_active_user)):
+    """post_share_ask (app 2.3.84 264+): is my new post watchable yet, and which shares will work?"""
+    from app.services import share_ask
+    return await share_ask.card(get_database(), video_id, current_user)
+
+
 @router.get("/{video_id}/status-file")
 async def check_status_file(video_id: str, current_user: str = Depends(get_current_active_user)):
     """Same as POST: the app polls this while the file is being made."""

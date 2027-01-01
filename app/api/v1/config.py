@@ -212,6 +212,8 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 "lean_memory",
                 # Jan 2027, app 2.3.84: the code screen says to check Spam and confirms a resend
                 "code_help",
+                # Jan 2027, app 2.3.84 (264): after posting, "Your video is live: share it?" (Status / WhatsApp)
+                "post_share_ask",
                 # Jan 2027, app 2.3.84: "Choose from your files" in the upload gallery (Android 8/9, empty gallery)
                 "picker_help",
                 # Jan 2027, app 2.3.84: 540p uploads on slow mobile data or for big posts (with upload_early)
