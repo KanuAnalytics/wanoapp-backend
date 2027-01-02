@@ -333,6 +333,7 @@ async def test_CE11_greeting_stamp_once_no_points_and_only_in_its_window(client,
     assert (await client.post(f"{C}/{SLUG}/stamp", json={"via": "greeting"}, headers=h2)).status_code == 409
     passport = (await client.get(f"{C}/passport", headers=h)).json()
     assert passport["count"] == 1 and passport["total"] == 210 and passport["stamps"][0]["slug"] == SLUG
+    assert passport["stamps"][0]["art_photo"] == f"/api/v1/celebrations/art/{SLUG}.webp"
 
 
 async def test_CE12_post_stamps_pay_once_never_into_the_cash_pool(client, db):
@@ -442,3 +443,66 @@ async def test_CE16_blocks_work_both_ways_on_the_page(client, db):
     assert ids == [fine]
     _, other = await make_user(db)
     assert len((await client.get(f"{C}/{SLUG}/posts", headers=other)).json()["items"]) == 3   # blocks are only between those two people
+
+
+# ------------------------------------------------------------------ painted pictures (266)
+
+def test_CE20_every_celebration_has_a_real_painted_picture():
+    seen = 0
+    for r in cel.seed_rows():
+        p = cel.art_path(f"{r['slug']}.webp")
+        assert p is not None, r["slug"]
+        b = p.read_bytes()
+        assert b[:4] == b"RIFF" and b[8:12] == b"WEBP", r["slug"]
+        assert 20_000 < len(b) < 120_000, (r["slug"], len(b))
+        assert cel.photo_url(r["slug"]) == f"/api/v1/celebrations/art/{r['slug']}.webp"
+        seen += 1
+    assert seen == 210
+
+
+def test_CE20b_photo_names_are_checked():
+    for bad in ("../x.webp", "a.webp.svg", "A.webp", "x.png", "x.jpg", "x.webp/", "nope-nope.webp", "", None, 5, "../01-19-timkat"):
+        assert cel.photo_url(bad) is None, bad
+        if isinstance(bad, str):
+            assert cel.art_path(bad) is None, bad
+
+
+@pytest.mark.asyncio
+async def test_CE21_painted_picture_is_served_safely(client, db):
+    r = await client.get(f"{C}/art/{SLUG}.webp")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "image/webp"
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert "default-src 'none'" in r.headers["content-security-policy"]
+    assert r.content[:4] == b"RIFF" and r.content[8:12] == b"WEBP"
+    for bad in ("..%2F..%2Fmain.webp", "x.webp", "%2e%2e.webp", f"{SLUG}.WEBP", f"{SLUG}.png"):
+        assert (await client.get(f"{C}/art/{bad}")).status_code == 404, bad
+
+
+@pytest.mark.asyncio
+async def test_CE21b_a_fake_webp_is_never_served(client, db, tmp_path, monkeypatch):
+    fake = tmp_path / "zz-fake.webp"
+    fake.write_bytes(b"<svg onload=alert(1)>")
+    monkeypatch.setattr(cel, "ART_DIR", tmp_path)
+    assert cel.art_path("zz-fake.webp") is not None
+    assert (await client.get(f"{C}/art/zz-fake.webp")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_CE22_pages_carry_the_painted_picture(client, db):
+    await cel.import_seed(db)
+    c = await db.celebrations.find_one({"_id": SLUG})
+    out = cel.public(c, cel.local_today(0))
+    assert out["art_photo"] == f"/api/v1/celebrations/art/{SLUG}.webp"
+    assert out["art"].endswith(".svg")          # the drawing stays for older apps
+    assert (await client.get(out["art_photo"])).status_code == 200
+
+
+def test_CE21c_a_link_out_of_the_art_folder_is_never_followed(tmp_path, monkeypatch):
+    outside = tmp_path / "secret.webp"
+    outside.write_bytes(b"RIFF\x00\x00\x00\x00WEBPsecret")
+    art = tmp_path / "art"
+    art.mkdir()
+    (art / "zz-link.webp").symlink_to(outside)
+    monkeypatch.setattr(cel, "ART_DIR", art)
+    assert cel.art_path("zz-link.webp") is None

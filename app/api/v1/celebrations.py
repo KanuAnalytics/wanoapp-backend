@@ -14,6 +14,11 @@ from app.services import celebrations as svc
 router = APIRouter()
 admin_router = APIRouter()
 
+PHOTO_HEADERS = {
+    "Cache-Control": "public, max-age=604800",
+    "Content-Security-Policy": "default-src 'none'",
+    "X-Content-Type-Options": "nosniff",
+}
 SVG_HEADERS = {
     "Cache-Control": "public, max-age=604800",
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
@@ -37,7 +42,12 @@ async def art(name: str):
     p = svc.art_path(name)
     if not p:
         raise HTTPException(status_code=404, detail="Not found")
-    return Response(content=p.read_bytes(), media_type="image/svg+xml", headers=SVG_HEADERS)
+    data = p.read_bytes()
+    if p.suffix == ".webp":
+        if not (data[:4] == b"RIFF" and data[8:12] == b"WEBP"):   # only real WebP pictures go out
+            raise HTTPException(status_code=404, detail="Not found")
+        return Response(content=data, media_type="image/webp", headers=PHOTO_HEADERS)
+    return Response(content=data, media_type="image/svg+xml", headers=SVG_HEADERS)
 
 
 @router.get("/upcoming")

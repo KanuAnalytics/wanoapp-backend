@@ -43,7 +43,8 @@ logger = logging.getLogger(__name__)
 SWITCH = "celebrations"
 DATA = Path(__file__).resolve().parent.parent / "data" / "celebrations_2027.json"
 ART_DIR = Path(__file__).resolve().parent.parent / "static" / "celebrations"
-ART_NAME = re.compile(r"^[a-z0-9-]{1,70}\.svg$")
+ART_NAME = re.compile(r"^[a-z0-9-]{1,70}\.(svg|webp)$")
+ART_TYPES = {"svg": "image/svg+xml", "webp": "image/webp"}
 
 BUILD_PIECES = 7
 BUILD_MIN = 3                 # pieces shown from a week out, so it never looks broken
@@ -96,6 +97,19 @@ def art_path(name: str) -> Optional[Path]:
     except OSError:
         return None
     return p if p.is_file() else None
+
+
+_photo_cache: dict = {}
+
+
+def photo_url(slug) -> Optional[str]:
+    """The painted picture (a WebP next to the SVG, named after the slug), or None.
+    The app shows it only when the painted_art switch is on; otherwise it keeps the SVG."""
+    if not isinstance(slug, str):
+        return None
+    if slug not in _photo_cache:
+        _photo_cache[slug] = bool(art_path(f"{slug}.webp"))
+    return f"/api/v1/celebrations/art/{slug}.webp" if _photo_cache[slug] else None
 
 
 # ------------------------------------------------------------------ dates
@@ -158,6 +172,7 @@ def public(c: dict, today: date, lang: Optional[str] = None) -> dict:
         "slug": c["_id"], "title": c["title"], "date": c["date"], "days": int(c.get("days") or 1),
         "kind": c.get("kind"), "countries": c.get("countries") or [], "flag": c.get("flag"),
         "hashtag": c.get("hashtag"), "art": f"/api/v1/celebrations/art/{c['art']}" if c.get("art") else None,
+        "art_photo": photo_url(c["_id"]),
         "art_alt": c.get("note"), "greeting": greeting, "greeting_lang": lang if greetings.get(lang) else "en",
         "greetings": {**({"en": default} if default else {}), **{k: v for k, v in greetings.items() if isinstance(v, str)}},
         "challenge_id": str(c["challenge_id"]) if c.get("challenge_id") else None,
@@ -414,6 +429,7 @@ async def passport(db, user_id: str) -> dict:
         if c:
             rows.append({"slug": s["slug"], "title": c["title"], "date": c.get("date"),
                          "art": f"/api/v1/celebrations/art/{c['art']}" if c.get("art") else None,
+                         "art_photo": photo_url(s["slug"]),
                          "at": s["at"].isoformat() + "Z" if isinstance(s.get("at"), datetime) else None})
     return {"count": len(rows), "total": total, "stamps": rows}
 
@@ -520,6 +536,7 @@ def _admin_row(c: dict) -> dict:
     out = {k: c.get(k) for k in ADMIN_FIELDS}
     out["slug"] = c["_id"]
     out["art"] = f"/api/v1/celebrations/art/{c['art']}" if c.get("art") else None
+    out["art_photo"] = photo_url(c["_id"])
     out["challenge_id"] = str(c["challenge_id"]) if c.get("challenge_id") else None
     out["settled"] = settled(c)
     out["greeting_default"] = c.get("greeting_default")
