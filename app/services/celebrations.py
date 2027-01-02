@@ -456,7 +456,7 @@ async def send_reminders(db, now: Optional[datetime] = None) -> int:
         body = g.get(r.get("lang") or "en") or g.get("en") or c.get("greeting_default") or "Open Wano to celebrate"
         for token in ((u or {}).get("expo_push_tokens") or [])[:5]:
             try:
-                await asyncio.to_thread(expo.send_push_message, token, body, {"celebration": c["_id"]}, title, None)
+                await asyncio.to_thread(expo.send_push_message, token, body, {"type": "celebration", "slug": c["_id"]}, title, None)
             except Exception:
                 logger.warning("celebration reminder push did not send")
         sent += 1

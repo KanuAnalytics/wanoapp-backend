@@ -223,7 +223,7 @@ APP_FEATURES = ("points", "boost", "earnings", "replies", "challenges", "sounds"
                 # Jan 2027, Admin only: upload a title's trailer straight to Cloudflare from Wano TV titles
                 "tv_trailer_upload",
                 # Jan 2027, app 2.3.85 (build 265)
-                "celebrations")
+                "celebrations", "lang_chip", "lang_offer", "save_data_ask", "friends_first", "profile_scheduled", "send_video", "get_qr")
 
 
 @router.get("/features")

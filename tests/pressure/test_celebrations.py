@@ -149,7 +149,7 @@ async def test_CE5_each_comes_on_by_itself_as_its_date_nears_and_pause_hides_it(
     await _on(db)
     ah = await _admin(db)
     await _import(client, ah)
-    today = date.today()
+    today = cel.local_today(0)
     await db.celebrations.update_many({}, {"$set": {"date": "2029-01-01"}})          # everything far away
     _, h = await make_user(db, localization={"country": "et"})
     assert (await client.get(f"{C}/upcoming", headers=h)).json()["items"] == []
@@ -225,7 +225,7 @@ async def test_CE8_coming_up_puts_your_country_first(client, db):
     await _on(db)
     ah = await _admin(db)
     await _import(client, ah)
-    today = date.today()
+    today = cel.local_today(0)
     await db.celebrations.update_many({}, {"$set": {"date": "2029-01-01"}})          # only these three near
     await _ready(client, ah, "01-19-timkat", date=_iso(today + timedelta(days=20)))
     await _ready(client, ah, "10-09-uganda-independence-day-65th", date=_iso(today + timedelta(days=30)))
@@ -255,7 +255,7 @@ async def test_CE9_lights_never_name_a_town_for_one_person_or_place_a_teen(clien
     await _on(db)
     ah = await _admin(db)
     await _import(client, ah)
-    await _ready(client, ah, date=_iso(date.today()))
+    await _ready(client, ah, date=_iso(cel.local_today(0)))
     teen = datetime.utcnow() - timedelta(days=365 * 15)
     for i in range(4):                                                              # 4 adults in Gulu
         uid, _ = await make_user(db, localization={"country": "ug"}, home_ground={"city": "gulu"})
@@ -288,7 +288,7 @@ async def test_CE10_childrens_festivals_show_adults_only(client, db):
     ah = await _admin(db)
     await _import(client, ah)
     slug = "08-22-ashenda-shadey-and-solel-northern-ethiopia"
-    await _ready(client, ah, slug, date=_iso(date.today()))
+    await _ready(client, ah, slug, date=_iso(cel.local_today(0)))
     tag = (await db.celebrations.find_one({"_id": slug}))["hashtag"]
     adult, _ = await make_user(db)
     teen, _ = await make_user(db, date_of_birth=datetime.utcnow() - timedelta(days=365 * 14))
@@ -299,7 +299,7 @@ async def test_CE10_childrens_festivals_show_adults_only(client, db):
     _, h = await make_user(db)
     items = (await client.get(f"{C}/{slug}/posts", headers=h)).json()["items"]
     assert [i["_id"] for i in items] == [a]
-    await _ready(client, ah, SLUG, date=_iso(date.today()))                          # an ordinary one shows everyone
+    await _ready(client, ah, SLUG, date=_iso(cel.local_today(0)))                          # an ordinary one shows everyone
     t1 = await _tag_post(db, teen, hours_ago=1)
     items = (await client.get(f"{C}/{SLUG}/posts", headers=h)).json()["items"]
     assert t1 in [i["_id"] for i in items]
@@ -309,7 +309,7 @@ async def test_CE11_greeting_stamp_once_no_points_and_only_in_its_window(client,
     await _on(db)
     ah = await _admin(db)
     await _import(client, ah)
-    await _ready(client, ah, date=_iso(date.today() + timedelta(days=2)))
+    await _ready(client, ah, date=_iso(cel.local_today(0) + timedelta(days=2)))
     uid, h = await make_user(db, phone_number="+256700000001")
     r = await client.post(f"{C}/{SLUG}/stamp", json={"via": "greeting"}, headers=h)
     assert r.json() == {"stamped": True, "new": True}
@@ -317,7 +317,7 @@ async def test_CE11_greeting_stamp_once_no_points_and_only_in_its_window(client,
     assert r.json()["new"] is False
     assert await db.points_ledger.count_documents({"user_id": ObjectId(uid)}) == 0
     assert (await client.post(f"{C}/{SLUG}/stamp", json={"via": "post"}, headers=h)).status_code == 422
-    await client.put(f"{A}/{SLUG}", json={"date": _iso(date.today() + timedelta(days=30))}, headers=ah)
+    await client.put(f"{A}/{SLUG}", json={"date": _iso(cel.local_today(0) + timedelta(days=30))}, headers=ah)
     _, h2 = await make_user(db)
     assert (await client.post(f"{C}/{SLUG}/stamp", json={"via": "greeting"}, headers=h2)).status_code == 409
     passport = (await client.get(f"{C}/passport", headers=h)).json()
@@ -328,7 +328,7 @@ async def test_CE12_post_stamps_pay_once_never_into_the_cash_pool(client, db):
     await _on(db)
     ah = await _admin(db)
     await _import(client, ah)
-    await _ready(client, ah, date=_iso(date.today() - timedelta(days=1)))
+    await _ready(client, ah, date=_iso(cel.local_today(0) - timedelta(days=1)))
     phone, _ = await make_user(db, phone_number="+256700000002")
     nophone, _ = await make_user(db)
     fresh, _ = await make_user(db, phone_number="+256700000003")
@@ -358,7 +358,7 @@ async def test_CE13_a_greeting_stamp_first_still_gets_post_points_once(client, d
     await _on(db)
     ah = await _admin(db)
     await _import(client, ah)
-    await _ready(client, ah, date=_iso(date.today() - timedelta(days=1)))
+    await _ready(client, ah, date=_iso(cel.local_today(0) - timedelta(days=1)))
     uid, h = await make_user(db, phone_number="+256700000006")
     await client.post(f"{C}/{SLUG}/stamp", json={"via": "greeting"}, headers=h)
     await _tag_post(db, uid)
@@ -370,7 +370,7 @@ async def test_CE14_reminders_once_each_in_the_morning_never_for_a_guess(client,
     await _on(db)
     ah = await _admin(db)
     await _import(client, ah)
-    today = date.today()
+    today = cel.local_today(0)
     await _ready(client, ah, date=_iso(today + timedelta(days=1)))
     uid, h = await make_user(db, expo_push_tokens=["ExponentPushToken[a]"])
     r = await client.post(f"{C}/{SLUG}/remind", json={"on": True, "tz": 180, "lang": "am"}, headers=h)
@@ -381,6 +381,7 @@ async def test_CE14_reminders_once_each_in_the_morning_never_for_a_guess(client,
     assert await cel.send_reminders(db, morning) == 1
     push = calls["pushes"][-1]
     assert push[1][1].startswith("እንኳን") and push[1][3] == "Timkat is tomorrow"   # their language, from the team's words
+    assert push[1][2] == {"type": "celebration", "slug": SLUG}                          # app 265 opens the page
     assert await cel.send_reminders(db, morning + timedelta(minutes=15)) == 0
     assert await cel.send_reminders(db, morning + timedelta(days=1)) == 1                     # the day itself
     assert await cel.send_reminders(db, morning + timedelta(days=1, minutes=30)) == 0
@@ -400,7 +401,7 @@ async def test_CE15_the_page_is_complete_and_in_the_persons_language(client, db)
     await _on(db)
     ah = await _admin(db)
     await _import(client, ah)
-    await _ready(client, ah, date=_iso(date.today()))
+    await _ready(client, ah, date=_iso(cel.local_today(0)))
     _, h = await make_user(db)
     p = (await client.get(f"{C}/{SLUG}", params={"lang": "am", "tz": 180}, headers=h)).json()
     assert p["greeting"].startswith("እንኳን") and p["greeting_lang"] == "am"
@@ -418,7 +419,7 @@ async def test_CE16_blocks_work_both_ways_on_the_page(client, db):
     await _on(db)
     ah = await _admin(db)
     await _import(client, ah)
-    await _ready(client, ah, date=_iso(date.today()))
+    await _ready(client, ah, date=_iso(cel.local_today(0)))
     me, h = await make_user(db)
     blocked, _ = await make_user(db)
     blocker, _ = await make_user(db, blocked_users=[ObjectId(me)])
