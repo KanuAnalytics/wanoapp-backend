@@ -188,12 +188,32 @@ async def upcoming(db, user_id: str, tz: int = 0, lang: Optional[str] = None, li
             continue
         if st["phase"] == "over" or st["days_left"] > ahead:
             continue
-        rows.append((st["days_left"] if st["phase"] == "coming" else -1, _rank(c, country), c))
+        if st["phase"] == "on":
+            day = 0 if _start(c) == today else ONGOING      # a festival that started earlier waits its turn
+        else:
+            day = st["days_left"]
+        rows.append((day, _rank(c, country), c))
     if all_of_them:
         rows.sort(key=lambda r: (r[0], r[1], r[2]["title"]))
-    else:
-        rows.sort(key=lambda r: (r[1], r[0], r[2]["title"]))
-    return [public(c, today, lang) for _, _, c in rows[:max(1, min(int(limit), 250))]]
+        return [public(c, today, lang) for _, _, c in rows[:max(1, min(int(limit), 250))]]
+    return [public(c, today, lang) for c in next_day(rows, limit)]
+
+
+ONGOING = 10_000          # in Coming up, a festival that started earlier ranks after every new day
+OWN_FIRST_DAYS = 7        # your own country's day takes the row when it's this close
+ROW_MAX = 3
+
+
+def next_day(rows: List[tuple], limit: int = ROW_MAX) -> List[dict]:
+    """Coming up shows one day, not a crowd: the next day that has celebrations (today
+    first), or your own country's day when it is within a week. Only what falls on that
+    day, your country's first, at most 3. See all has the rest."""
+    if not rows:
+        return []
+    own = [r for r in rows if r[1] == 0 and r[0] <= OWN_FIRST_DAYS]
+    target = min(r[0] for r in own) if own else min(r[0] for r in rows)
+    same = sorted((r for r in rows if r[0] == target), key=lambda r: (r[1], r[2]["title"]))
+    return [c for _, _, c in same[:max(1, min(int(limit), ROW_MAX))]]
 
 
 async def get(db, slug: str) -> dict:

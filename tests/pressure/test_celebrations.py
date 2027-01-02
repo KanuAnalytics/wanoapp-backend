@@ -221,29 +221,40 @@ async def test_CE7_a_guessed_date_never_looks_final(client, db):
     assert r.json()["confirmed"] is True                                           # moved and confirmed in one save
 
 
-async def test_CE8_coming_up_puts_your_country_first(client, db):
+async def test_CE8_coming_up_is_one_day_not_a_crowd(client, db):
     await _on(db)
     ah = await _admin(db)
     await _import(client, ah)
     today = cel.local_today(0)
-    await db.celebrations.update_many({}, {"$set": {"date": "2029-01-01"}})          # only these three near
-    await _ready(client, ah, "01-19-timkat", date=_iso(today + timedelta(days=20)))
-    await _ready(client, ah, "10-09-uganda-independence-day-65th", date=_iso(today + timedelta(days=30)))
-    await _ready(client, ah, "12-31-new-year-s-eve", date=_iso(today + timedelta(days=2)))
-    _, h = await make_user(db, localization={"country": "ug"})
-    items = (await client.get(f"{C}/upcoming", headers=h)).json()["items"]
-    assert [i["slug"] for i in items] == ["10-09-uganda-independence-day-65th", "12-31-new-year-s-eve", "01-19-timkat"]
-    everyone = (await client.get(f"{C}/upcoming", params={"all": True, "limit": 50}, headers=h)).json()["items"]
-    assert [i["slug"] for i in everyone] == ["12-31-new-year-s-eve", "01-19-timkat", "10-09-uganda-independence-day-65th"]
-    # Someone elsewhere: what's happening today comes before a day for everyone next month.
-    await _ready(client, ah, "02-08-ramadan-begins", date=_iso(today + timedelta(days=38)))
-    await _ready(client, ah, "01-01-sudan-independence-day", date=_iso(today))
-    _, nowhere = await make_user(db, localization={})
-    items = (await client.get(f"{C}/upcoming", params={"limit": 3}, headers=nowhere)).json()["items"]
-    assert [i["slug"] for i in items] == ["01-01-sudan-independence-day", "12-31-new-year-s-eve", "01-19-timkat"]
-    _, sd = await make_user(db, localization={"country": "sd"})
-    items = (await client.get(f"{C}/upcoming", params={"limit": 2}, headers=sd)).json()["items"]
-    assert [i["slug"] for i in items] == ["01-01-sudan-independence-day", "12-31-new-year-s-eve"]
+    await db.celebrations.update_many({}, {"$set": {"date": "2029-01-01"}})          # only these near
+    d = lambda n: _iso(today + timedelta(days=n))
+    await _ready(client, ah, "01-19-timkat", date=d(20))
+    await _ready(client, ah, "10-09-uganda-independence-day-65th", date=d(30))
+    await _ready(client, ah, "12-31-new-year-s-eve", date=d(2))
+    _, ug = await make_user(db, localization={"country": "ug"})
+    _, ke = await make_user(db, localization={"country": "ke"})
+    up = lambda h, **p: client.get(f"{C}/upcoming", params=p, headers=h)
+    slugs = lambda r: [i["slug"] for i in r.json()["items"]]
+    assert slugs(await up(ug)) == ["12-31-new-year-s-eve"]                              # the next day only
+    everyone = slugs(await up(ug, all=True, limit=50))
+    assert everyone == ["12-31-new-year-s-eve", "01-19-timkat", "10-09-uganda-independence-day-65th"]
+    # Your own country's day within a week takes the row.
+    await client.put(f"{A}/10-09-uganda-independence-day-65th", json={"date": d(5)}, headers=ah)
+    assert slugs(await up(ug)) == ["10-09-uganda-independence-day-65th"]
+    assert slugs(await up(ke)) == ["12-31-new-year-s-eve"]
+    # Days that coincide show together, at most 3, your country's first.
+    await client.put(f"{A}/10-09-uganda-independence-day-65th", json={"date": d(2)}, headers=ah)
+    await client.put(f"{A}/01-19-timkat", json={"date": d(2)}, headers=ah)
+    await _ready(client, ah, "01-01-sudan-independence-day", date=d(2))
+    assert slugs(await up(ug)) == ["10-09-uganda-independence-day-65th", "12-31-new-year-s-eve", "01-01-sudan-independence-day"]
+    assert len(slugs(await up(ke, limit=50))) == 3
+    # Today comes first; a long festival that started earlier waits its turn.
+    await _ready(client, ah, "02-01-black-history-month-us-canada", date=d(-3))
+    assert "02-01-black-history-month-us-canada" not in slugs(await up(ke))
+    await client.put(f"{A}/02-08-ramadan-begins", json={"date": d(0), "confirmed": True}, headers=ah)
+    assert slugs(await up(ke)) == ["02-08-ramadan-begins"]
+    await db.celebrations.update_many({"_id": {"$ne": "02-01-black-history-month-us-canada"}}, {"$set": {"date": "2029-01-01"}})
+    assert slugs(await up(ke)) == ["02-01-black-history-month-us-canada"]              # nothing else: it shows
 
 
 async def _tag_post(db, uid, tag="Timkat", hours_ago=30, **kw):
